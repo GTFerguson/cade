@@ -168,6 +168,19 @@ def _write_discovery_files(config: Config) -> list[Path]:
     return written
 
 
+def _serve_on_tailnet(config: Config) -> None:
+    """Repoint Tailscale Serve at this port when `[phone] tailscale-serve` is on."""
+    from backend.config import load_user_config
+    from backend.tailscale_serve import serve_if_enabled
+
+    try:
+        enabled = load_user_config().behavior.phone.tailscale_serve
+    except Exception as e:  # noqa: BLE001 — a bad config file must not stop startup
+        logger.warning("Could not read the tailscale-serve setting: %s", e)
+        return
+    serve_if_enabled(config.port, enabled)
+
+
 def _resolve_host_for_hooks() -> str:
     """Determine the host value that hook scripts should use to reach us.
 
@@ -305,6 +318,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         """Write discovery files and install hooks in a background thread."""
         loop = asyncio.get_running_loop()
         files = await loop.run_in_executor(None, _write_discovery_files, config)
+        await loop.run_in_executor(None, _serve_on_tailnet, config)
         await loop.run_in_executor(None, _auto_setup_hook, config)
         await loop.run_in_executor(None, _install_resume_script, config)
         return files

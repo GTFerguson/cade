@@ -41,7 +41,7 @@ Quick-draw on the desktop is out of scope until Gary raises it.
 
 - Visual check: run the Vite dev server with `?demo=mobile-remote` and scout-browse headless at 390x844. The recipe and its gotchas are in the memory note on the mobile headless check. Add demo events to `frontend/src/demo.ts` for new screens, for example a session in each attention state.
 - Never attach a test or headless client to one of Gary's live sessions: it can resize his PTY and garble the tab. For a check against a backend, start a throwaway one with its own home: `HOME=<scratch>/home .venv/bin/python -m backend.main serve --port <free> --host 127.0.0.1 --no-browser`.
-- The phone reaches the desktop backend over Tailscale Serve. The backend's port is picked at each app launch, so `tailscale serve --bg <port>` has to be repointed after a relaunch, though not after an in-place upgrade, which keeps the port. Read the current port from `~/.cade/port`. The first HTTPS request after repointing takes about 25 seconds for the certificate.
+- The phone reaches the desktop backend over Tailscale Serve, at the machine's tailnet HTTPS address. Since 30 Nov the backend repoints Serve at its own port on every start (`[phone] tailscale-serve = true` in Gary's `behavior.toml`; [[../../technical/core/remote-sessions#Reaching the backend over Tailscale]]), so nobody runs `tailscale serve` by hand. If the phone cannot connect, check the backend log for "Tailscale Serve". The first HTTPS request after repointing takes about 25 seconds for the certificate.
 
 ## Build and test
 

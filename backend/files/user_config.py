@@ -172,6 +172,16 @@ class NeovimBehaviorConfig:
 
 
 @dataclass
+class PhoneBehaviorConfig:
+    """How a phone reaches this backend."""
+
+    # Point Tailscale Serve at this backend's port at every start (see
+    # backend/tailscale_serve.py). Off by default: it opens the backend to
+    # the whole tailnet.
+    tailscale_serve: bool = False
+
+
+@dataclass
 class BehaviorConfig:
     """Behavior configuration."""
 
@@ -180,6 +190,7 @@ class BehaviorConfig:
     layout: LayoutBehaviorConfig = field(default_factory=LayoutBehaviorConfig)
     splash: SplashBehaviorConfig = field(default_factory=SplashBehaviorConfig)
     neovim: NeovimBehaviorConfig = field(default_factory=NeovimBehaviorConfig)
+    phone: PhoneBehaviorConfig = field(default_factory=PhoneBehaviorConfig)
 
 
 @dataclass

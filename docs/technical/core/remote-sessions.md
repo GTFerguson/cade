@@ -1,7 +1,7 @@
 ---
 title: Remote Sessions
 created: 2026-10-14
-updated: 2026-11-27
+updated: 2026-11-30
 status: active
 tags: [technical, backend, frontend, sessions, mobile, transport, attention, push]
 ---
@@ -138,10 +138,15 @@ The frontend registers `sw.js` in production builds under the base path (`fronte
 | Font size range and fit ratio | `frontend/src/terminal/font-size.ts` | 7 to 28 px, 0.6 em per glyph |
 | Push TTL | `PUSH_TTL_SECONDS` in `push.py` | 10 min |
 | File list cap | `DEFAULT_FILE_LIMIT` in `listing.py` | 20 000 |
+| Point Tailscale Serve at the backend | `[phone] tailscale-serve` in `behavior.toml` | off |
+
+## Reaching the backend over Tailscale
+
+The desktop app's backend takes a free port at each launch, and Tailscale Serve proxies a fixed one, so Serve went stale on every relaunch. With `[phone] tailscale-serve` on, startup runs `backend/tailscale_serve.py`: it reads `tailscale serve status --json`, leaves Serve alone if its HTTPS root already proxies to this port (an in-place upgrade keeps the port), and otherwise runs `tailscale serve --bg <port>`. It runs in the deferred startup work beside the discovery files, so a slow or missing `tailscale` never holds up the server; failures are logged, never raised. It is off by default because Serve opens the backend to the whole tailnet, and it replaces whatever the machine's Serve site had at its root.
 
 ## Boundaries
 
-- Reaching a desktop backend from a phone (a tunnel, a certificate) is deployment, not covered here; see [[../../future/remote-deployment]].
+- Reaching a desktop backend from a phone without Tailscale (a public tunnel, a certificate of its own) is deployment, not covered here; see [[../../future/remote-deployment]].
 - The structured chat pane has no mobile-specific layout.
 - Sessions are per backend; the directory does not span backends.
 

@@ -1,7 +1,7 @@
 ---
 title: Configuration Guide
 created: 2026-01-17
-updated: 2026-11-27
+updated: 2026-11-30
 status: active
 tags: [user, configuration, customization]
 ---
@@ -200,6 +200,15 @@ default-file-tree = 0.20    # 20% for file tree
 default-terminal = 0.50     # 50% for terminal
 default-viewer = 0.30       # 30% for viewer
 ```
+
+### Phone Access
+
+```toml
+[phone]
+tailscale-serve = true      # Point Tailscale Serve at CADE whenever it starts
+```
+
+With this on, CADE runs `tailscale serve --bg <port>` each time its backend starts, so a phone on your tailnet always reaches it at `https://<this machine>.<tailnet>.ts.net/`, whichever port CADE picked. It does nothing when Serve already points there, and logs a warning if Tailscale is not installed or refuses. Off by default, because it makes CADE reachable from every device on your tailnet. It takes over the root of the machine's Serve site, so leave it off if you serve something else there. See [[mobile-guide#Getting the phone connected]].
 
 ## CLI Coding Agent
 

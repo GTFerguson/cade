@@ -1,7 +1,7 @@
 ---
 title: Mobile Guide
 created: 2026-02-02
-updated: 2026-11-27
+updated: 2026-11-30
 status: active
 tags: [user, mobile, guide]
 ---
@@ -18,6 +18,14 @@ On a screen 768px wide or narrower CADE switches to a phone layout: the terminal
 | Terminal | Middle | The agent or shell session |
 | Composer | Above the key strip | Type a prompt, tap **send** |
 | Key strip | Bottom | Keys that are awkward on a phone keyboard |
+
+## Getting the phone connected
+
+The phone opens the same CADE as the desktop, in a browser, over [Tailscale](https://tailscale.com): there is nothing to install on it beyond Tailscale itself.
+
+1. Turn on `tailscale-serve` under `[phone]` in `~/.config/cade/behavior.toml` (see [[configuration#Phone Access]]). From then on CADE points Tailscale Serve at itself every time it starts.
+2. On the phone, with Tailscale connected, open `https://<this machine>.<tailnet>.ts.net/`. The first visit after Serve is set up can take about 25 seconds while the certificate is issued.
+3. Add the page to the home screen, then turn on **[cmd] → [notify]** for push notifications (iOS only delivers them to an installed page).
 
 ## Attaching to a session
 

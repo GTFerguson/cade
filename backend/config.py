@@ -508,6 +508,8 @@ def _load_behavior_config(paths: list[Path]) -> BehaviorConfig:
         config.layout = _apply_layout_behavior_config(merged["layout"])
     if "splash" in merged:
         config.splash = _apply_splash_behavior_config(merged["splash"])
+    if "phone" in merged and "tailscale-serve" in merged["phone"]:
+        config.phone.tailscale_serve = bool(merged["phone"]["tailscale-serve"])
 
     return config
 
