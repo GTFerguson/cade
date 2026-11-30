@@ -180,7 +180,7 @@ describe("answering from a card", () => {
   });
 
   it("offers no answers for an agent whose keys have not been checked", () => {
-    const { screen } = setup([{ ...perm, agent: "codex" }], { p: DIALOG });
+    const { screen } = setup([{ ...perm, agent: "aider" }], { p: DIALOG });
     expect(answers(screen)).toEqual([]);
   });
 
@@ -265,5 +265,39 @@ describe("the stack of waiting sessions", () => {
   it("does not mark the sessions already waiting when it opened", () => {
     const { screen } = setup([perm, ask]);
     expect(screen.element.querySelector(".quick-draw-mark")).toBeNull();
+  });
+});
+
+describe("a Codex card", () => {
+  const CODEX = [
+    "  $ printf 'hello' > one.txt",
+    "",
+    "› 1. Yes, proceed (y)",
+    "  2. Yes, and don't ask again for commands that start with `printf` (p)",
+    "  3. No, and tell Codex what to do differently (esc)",
+    "",
+    "  Press enter to confirm or esc to cancel",
+  ];
+  const codex: QueueCardSession = {
+    id: "c", name: "airplai", agent: "codex", attention: "input", attentionKind: "permission",
+    attentionAt: 5, message: "Waiting for approval",
+  };
+
+  it("shows the command from the screen in place of the bare waiting message", () => {
+    const { card } = setup([codex], { c: CODEX });
+    expect(card()!.querySelector(".quick-draw-message")!.textContent).toBe("$ printf 'hello' > one.txt");
+  });
+
+  it("offers its answers without the keyboard hints, and sends the digit", () => {
+    const { screen, onAnswer } = setup([codex], { c: CODEX });
+    const labels = [...screen.element.querySelectorAll(".quick-draw-answer .option-label")].map((e) => e.textContent);
+    expect(labels).toEqual([
+      "Yes, proceed",
+      "Yes, and don't ask again for commands that start with `printf`",
+      "No, and tell Codex what to do differently",
+    ]);
+    settle();
+    screen.element.querySelector<HTMLElement>('.quick-draw-answer[data-key="1"]')!.click();
+    expect(onAnswer).toHaveBeenCalledWith("c", "1");
   });
 });

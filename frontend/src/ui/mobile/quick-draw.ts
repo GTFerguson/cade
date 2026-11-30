@@ -146,6 +146,32 @@ function findDialog(lines: string[]): { start: number; footer: number } | null {
 }
 
 /**
+ * An answer as a card shows it: without the keyboard hint the terminal
+ * puts after it, "(y)", "(esc)", "(shift+tab)", which a tap has no use for.
+ */
+export function answerText(label: string): string {
+  return label.replace(/\s*\((?:[a-z]|esc|enter|tab|shift\+tab)\)\s*$/i, "");
+}
+
+/**
+ * The command a dialog asks to run, from the `$ command` line Codex draws
+ * above its options; null when there is none. Codex has no hook to say
+ * what it wants, so this is the only place a card can learn it.
+ */
+export function promptCommand(lines: string[]): string | null {
+  const dialog = findDialog(lines);
+  if (!dialog) return null;
+  for (let i = dialog.start - 1; i >= Math.max(0, dialog.start - PROMPT_SCAN_ROWS); i--) {
+    const m = /^\s*\$\s+(.+?)\s*$/.exec(lines[i]!);
+    if (m) return m[1]!;
+  }
+  return null;
+}
+
+/** How far above a dialog's options to look for its command line. */
+const PROMPT_SCAN_ROWS = 8;
+
+/**
  * The colour an answer is drawn in, from what it says: refusing in red,
  * agreeing in green, and anything that grants more than this one call
  * (always allow, don't ask again, auto mode) in orange, because that is the
@@ -153,7 +179,7 @@ function findDialog(lines: string[]): { start: number; footer: number } | null {
  */
 export function answerTone(label: string): Tone {
   if (/^no\b/i.test(label)) return "bad";
-  if (/always|don't ask again|do not ask again|auto mode|bypass/i.test(label)) return "warn";
+  if (/always|don't ask again|do not ask again|auto mode|accept edits|auto-approve|bypass/i.test(label)) return "warn";
   if (/^yes\b/i.test(label)) return "good";
   return "plain";
 }

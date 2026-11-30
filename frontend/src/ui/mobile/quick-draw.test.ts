@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answerTone, cardKind, drawQueue, promptOptions, queueSummary, screenTail, type QueueSession } from "./quick-draw";
+import { answerText, answerTone, cardKind, drawQueue, promptCommand, promptOptions, queueSummary, screenTail, type QueueSession } from "./quick-draw";
 
 const s = (id: string, over: Partial<QueueSession> = {}): QueueSession => ({ id, ...over });
 
@@ -156,5 +156,107 @@ describe("the colour of an answer", () => {
   it("is plain for a question's own answers", () => {
     expect(answerTone("Red")).toBe("plain");
     expect(answerTone("Nobody")).toBe("plain");
+  });
+});
+
+// Write and Edit dialogs as Claude Code 2.1.332 drew them, 30 Nov 2026.
+const WRITE_SCREEN = [
+  " Create file",
+  " notes.txt",
+  "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+  "  1 hello",
+  "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+  " Do you want to create notes.txt?",
+  " ❯ 1. Yes",
+  "   2. Yes, and switch to accept edits (auto-approve file edits and common file commands) for this session (shift+tab)",
+  "   3. No",
+  "",
+  " Esc to cancel · Tab to amend",
+];
+const EDIT_SCREEN = [
+  " Edit file",
+  " notes.txt",
+  "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+  " 1 -hello",
+  " 1 +goodbye",
+  "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+  " Do you want to make this edit to notes.txt?",
+  " ❯ 1. Yes",
+  "   2. Yes, and switch to accept edits (auto-approve file edits and common file commands) for this session (shift+tab)",
+  "   3. No",
+  "",
+  " Esc to cancel · Tab to amend",
+];
+
+describe("the options of a file write or edit dialog", () => {
+  it("reads a Write dialog's options", () => {
+    expect(promptOptions(WRITE_SCREEN)!.map((o) => o.label)).toEqual([
+      "Yes",
+      "Yes, and switch to accept edits (auto-approve file edits and common file commands) for this session (shift+tab)",
+      "No",
+    ]);
+  });
+
+  it("reads an Edit dialog's options past the diff", () => {
+    expect(promptOptions(EDIT_SCREEN)!.map((o) => o.key)).toEqual(["1", "2", "3"]);
+  });
+
+  it("marks accepting all edits as granting more than this call", () => {
+    expect(answerTone(promptOptions(EDIT_SCREEN)![1]!.label)).toBe("warn");
+  });
+});
+
+// Codex 0.172's approval dialog, drawn in a scratch session on 30 Nov 2026.
+const CODEX_SCREEN = [
+  "• I’ll create one.txt with the single line hello.",
+  "",
+  "• Running printf 'hello\\n' > one.txt",
+  "",
+  "  Would you like to run the following command?",
+  "",
+  "  Environment: local",
+  "",
+  "  Reason: Allow creating one.txt with the single line hello?",
+  "",
+  "  $ printf 'hello\\n' > one.txt",
+  "",
+  "› 1. Yes, proceed (y)",
+  "  2. Yes, and don't ask again for commands that start with `printf 'hello\\n' > one.txt` (p)",
+  "  3. No, and tell Codex what to do differently (esc)",
+  "",
+  "  Press enter to confirm or esc to cancel",
+];
+
+describe("a Codex approval dialog", () => {
+  it("reads its options and keys", () => {
+    expect(promptOptions(CODEX_SCREEN)!.map((o) => [o.key, o.label])).toEqual([
+      ["1", "Yes, proceed (y)"],
+      ["2", "Yes, and don't ask again for commands that start with `printf 'hello\\n' > one.txt` (p)"],
+      ["3", "No, and tell Codex what to do differently (esc)"],
+    ]);
+  });
+
+  it("names the command it asks to run", () => {
+    expect(promptCommand(CODEX_SCREEN)).toBe("printf 'hello\\n' > one.txt");
+  });
+
+  it("names no command for a dialog without a command line, or no dialog", () => {
+    expect(promptCommand(PERMISSION_SCREEN)).toBeNull();
+    expect(promptCommand(["$ ls", "nothing else"])).toBeNull();
+  });
+});
+
+describe("an answer as a card shows it", () => {
+  it("drops the keyboard hint the terminal puts after it", () => {
+    expect(answerText("Yes, proceed (y)")).toBe("Yes, proceed");
+    expect(answerText("No, and tell Codex what to do differently (esc)")).toBe("No, and tell Codex what to do differently");
+    expect(answerText("Yes, and switch to accept edits for this session (shift+tab)")).toBe(
+      "Yes, and switch to accept edits for this session",
+    );
+  });
+
+  it("keeps brackets that are part of the answer", () => {
+    expect(answerText("Yes (for now)")).toBe("Yes (for now)");
+    expect(answerText("Red")).toBe("Red");
   });
 });

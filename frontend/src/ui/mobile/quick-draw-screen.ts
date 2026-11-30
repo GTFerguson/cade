@@ -18,7 +18,16 @@ import type { AttentionKind, AttentionState } from "../../types";
 import type { MobileScreen } from "./screen-manager";
 import { setupSwipeBack } from "./swipe-back";
 import { relativeTime } from "./recent-files";
-import { answerTone, drawQueue, promptOptions, screenTail, type CardKind, type PromptOption } from "./quick-draw";
+import {
+  answerText,
+  answerTone,
+  drawQueue,
+  promptCommand,
+  promptOptions,
+  screenTail,
+  type CardKind,
+  type PromptOption,
+} from "./quick-draw";
 
 export interface QueueCardSession {
   id: string;
@@ -35,10 +44,11 @@ export interface QueueCardSession {
 
 /**
  * Agents whose dialogs have been seen to take a bare digit as pick and
- * confirm. Another agent's card offers no answer buttons until its keys
- * have been checked the same way.
+ * confirm: Claude Code 2.1 (27 Nov 2026) and Codex 0.172 (30 Nov 2026), each
+ * in a scratch session. Another agent's card offers no answers until its
+ * keys have been checked the same way.
  */
-export const ANSWERABLE_AGENTS = new Set(["claude-code"]);
+export const ANSWERABLE_AGENTS = new Set(["claude-code", "codex"]);
 
 export interface QuickDrawCallbacks {
   getSessions: () => QueueCardSession[];
@@ -264,15 +274,19 @@ export class QuickDrawScreen implements MobileScreen {
     card.dataset["session"] = session.id;
     card.appendChild(this.headerLine(session, kind, now, null));
 
-    if (session.message) {
+    const lines = this.callbacks.getScreenLines(session.id);
+    const options = this.answerOptions(session, kind, lines);
+    // Codex says only that it is waiting; the command it wants to run is on
+    // its screen, above the options.
+    const command = options && lines ? promptCommand(lines) : null;
+    const said = command ? `$ ${command}` : session.message;
+    if (said) {
       const message = document.createElement("div");
       message.className = "quick-draw-message";
-      message.textContent = session.message;
+      message.textContent = said;
       card.appendChild(message);
     }
 
-    const lines = this.callbacks.getScreenLines(session.id);
-    const options = this.answerOptions(session, kind, lines);
     // With the answers listed, the message already says what is asked; the
     // screen is quoted only when it is the one way to see the prompt.
     const tail = lines && !options ? screenTail(lines) : [];
@@ -291,7 +305,9 @@ export class QuickDrawScreen implements MobileScreen {
     for (const option of options ?? []) {
       // The prompt's own words, as it shows them: an answer is content,
       // like a tab name, so it is not bracketed or lowercased like a command.
-      const text = option.detail ? `${option.label} ${option.detail}` : option.label;
+      // A wrapped answer carries its keyboard hint on the last line, so the
+      // hint comes off the whole text, not the first line.
+      const text = answerText(option.detail ? `${option.label} ${option.detail}` : option.label);
       const el = this.addOption(dock, text, "quick-draw-answer", () => this.answer(session, kind, option));
       const label = el.querySelector<HTMLElement>(".option-label")!;
       label.dataset["tone"] = answerTone(option.label);

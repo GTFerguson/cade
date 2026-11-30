@@ -68,13 +68,13 @@ answering it.
 
 **What it adds.**
 
-- **Quick-draw mode and one-tap answers.** Shipped 27 Nov 2026 for Claude
-  Code: the queue deals blocked sessions first, and a card answers the
-  dialog with its own options. See
+- **Quick-draw mode and one-tap answers.** Shipped 27-30 Nov 2026 for Claude
+  Code and Codex: the queue deals blocked sessions first, and a card answers
+  the dialog with its own options. See
   [[../technical/core/frontend-architecture#MobileUI (`mobile.ts`)]] and
-  [[../technical/core/remote-sessions#Attention]]. Still open: answer
-  buttons for Codex, for sessions the phone has no tab for (no screen to
-  read), and for multi-select or multi-question dialogs.
+  [[../technical/core/remote-sessions#Attention]]. Still open: answers for
+  sessions the phone has no tab for (no screen to read), and for
+  multi-select or multi-question dialogs.
 - **A reading view in place of the terminal.** The agent's last message and
   recent tool calls as wrapped text and collapsed blocks, built from the
   agent's own session transcript rather than from terminal output. The raw
@@ -86,9 +86,10 @@ answering it.
 **Key challenges.**
 
 - Answer keys are read off the screen, never assumed: a wrong key on an
-  approval is the one mistake this mode must not make. Claude Code's are
-  checked (a bare digit picks and confirms, 27 Nov 2026); Codex's are not,
-  and Codex reports its prompt only through its terminal title.
+  approval is the one mistake this mode must not make. Both agents' are
+  checked in scratch sessions (a bare digit picks and confirms: Claude Code
+  27 Nov, Codex 30 Nov 2026). Codex reports its prompt only through its
+  terminal title, so its card reads the command off the screen.
 - No hook fires when the user says no to a permission dialog. A keystroke
   into the session clears attention, which covers an answer typed anywhere;
   a dialog dismissed some other way stays in the queue until the next hook.
