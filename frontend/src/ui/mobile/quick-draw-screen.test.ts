@@ -301,3 +301,79 @@ describe("a Codex card", () => {
     expect(onAnswer).toHaveBeenCalledWith("c", "1");
   });
 });
+
+describe("replying to a finished turn from the queue", () => {
+  const finished: QueueCardSession = {
+    id: "f", name: "padarax", attention: "idle", attentionAt: 3, message: "Tests pass; pushed the branch.",
+  };
+
+  function withTarget(sessions: QueueCardSession[], screens: Record<string, string[]>) {
+    const onReplyTarget = vi.fn();
+    const screen = new QuickDrawScreen({
+      getSessions: () => sessions,
+      getScreenLines: (id) => screens[id] ?? null,
+      onGoTo: vi.fn(),
+      onAnswer: vi.fn(),
+      onBack: vi.fn(),
+      requestRefresh: vi.fn(),
+      onReplyTarget,
+    });
+    screen.render();
+    return { screen, onReplyTarget };
+  }
+
+  it("shows the agent's closing message on the card", () => {
+    const { screen } = withTarget([finished], { f: ["●  done"] });
+    expect(screen.element.querySelector(".quick-draw-message")!.textContent).toBe("Tests pass; pushed the branch.");
+  });
+
+  it("takes a typed reply for a finished turn open on this phone", () => {
+    const { screen, onReplyTarget } = withTarget([finished], { f: ["●  done"] });
+    expect(screen.replyTarget()).toEqual({ id: "f", name: "padarax" });
+    expect(onReplyTarget).toHaveBeenLastCalledWith({ id: "f", name: "padarax" });
+  });
+
+  it("takes no typed reply on a dialog, whose letters are its shortcuts", () => {
+    const { screen } = withTarget([{ ...perm, agent: "codex" }], { p: DIALOG });
+    expect(screen.replyTarget()).toBeNull();
+  });
+
+  it("takes a typed reply even for a session this phone has no tab for", () => {
+    const { screen } = withTarget([finished], {});
+    expect(screen.replyTarget()).toEqual({ id: "f", name: "padarax" });
+  });
+
+  it("deals the next card once replied to", () => {
+    const { screen } = withTarget([finished, { ...done, attentionAt: 9 }], { f: ["x"] });
+    screen.replied("f");
+    expect(screen.element.querySelector<HTMLElement>(".quick-draw-card")!.dataset["session"]).toBe("d");
+  });
+
+  it("stops taking replies when it is closed", () => {
+    const { screen, onReplyTarget } = withTarget([finished], { f: ["x"] });
+    screen.onShow();
+    screen.onHide();
+    expect(screen.replyTarget()).toBeNull();
+    expect(onReplyTarget).toHaveBeenLastCalledWith(null);
+  });
+});
+
+describe("the queue as the phone's home", () => {
+  it("lists the other sessions to open when nothing waits", () => {
+    const busy: QueueCardSession = { id: "b", name: "nkrdn", attention: "working" };
+    const quiet: QueueCardSession = { id: "q", name: "airplai", attention: null };
+    const { screen, onGoTo } = setup([busy, quiet]);
+    const rows = [...screen.element.querySelectorAll<HTMLElement>(".quick-draw-session")];
+    expect(rows.map((r) => [r.dataset["session"], r.querySelector(".quick-draw-what")!.textContent])).toEqual([
+      ["b", "working"],
+      ["q", "quiet"],
+    ]);
+    rows[1]!.click();
+    expect(onGoTo).toHaveBeenCalledWith("q");
+  });
+
+  it("lists no sessions while something waits", () => {
+    const { screen } = setup([perm, { id: "b", name: "nkrdn", attention: "working" }]);
+    expect(screen.element.querySelector(".quick-draw-session")).toBeNull();
+  });
+});

@@ -15,6 +15,8 @@ export interface MobileScreen {
 
 export class ScreenManager {
   private stack: MobileScreen[] = [];
+  /** Called after the screen on top changes, so chrome around it can follow. */
+  onChange: (() => void) | null = null;
   private terminalPane: HTMLElement | null = null;
 
   /**
@@ -39,6 +41,7 @@ export class ScreenManager {
     document.body.appendChild(screen.element);
     screen.element.classList.add("mobile-screen-active");
     screen.onShow();
+    this.onChange?.();
   }
 
   pop(): void {
@@ -58,6 +61,7 @@ export class ScreenManager {
     } else if (this.terminalPane) {
       this.terminalPane.style.display = "";
     }
+    this.onChange?.();
   }
 
   popToRoot(): void {
@@ -72,6 +76,7 @@ export class ScreenManager {
     if (this.terminalPane) {
       this.terminalPane.style.display = "";
     }
+    this.onChange?.();
   }
 
   current(): MobileScreen | null {

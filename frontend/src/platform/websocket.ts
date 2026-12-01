@@ -966,6 +966,15 @@ export class WebSocketClient extends BaseWSClient {
     this.send({ type: MessageType.LIST_SESSIONS });
   }
 
+  /**
+   * Submit a reply to any session's agent on this backend, whether or not
+   * this device has a tab on it; the backend types it in as one paste and
+   * Enter, without taking over the terminal's size.
+   */
+  replySession(sessionId: string, text: string): void {
+    this.send({ type: MessageType.REPLY_SESSION, sessionId, text });
+  }
+
   /** Fetch the live sessions on this backend over HTTP, for callers without a socket. */
   static async fetchSessionList(): Promise<LiveSessionInfo[]> {
     const res = await fetch(`${apiBase()}/api/sessions`, { credentials: "include" });

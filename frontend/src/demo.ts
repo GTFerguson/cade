@@ -849,6 +849,9 @@ function injectMobileRemote(ws: WebSocketClient): void {
           id: "codex-demo", label: "padarax", projectPath: "/home/gary/projects/padarax",
           agent: "codex", createdAt: 0, lastActivity: Date.now() / 1000, alive: true, clients: 1,
           attention: "idle", attentionAt: started - 600, terminals: {},
+          attentionMessage:
+            "The quest log now saves on every room change, so a crash no longer loses progress.\n\n" +
+            "Tests pass (212). I pushed feature/quest-log and opened #88. Want me to start on the map fog next?",
           pullRequest: {
             number: 88, title: "Quest log", url: "https://github.com/",
             draft: false, checks: "passing", review: "approved", conflicts: false,

@@ -32,6 +32,9 @@ import {
 
 const MOBILE_BREAKPOINT = 768;
 
+/** What the composer says when it sends to the active tab. */
+const DEFAULT_PLACEHOLDER = "prompt…";
+
 /**
  * How often the phone asks for the backend's sessions to keep the strip's
  * queue count current. Attention changes reach it only for sessions it has
@@ -101,6 +104,7 @@ export class MobileUI implements Component {
     private callbacks: MobileUICallbacks,
   ) {
     this.screenManager = new ScreenManager();
+    this.screenManager.onChange = () => this.fitToolbar();
   }
 
   static isMobile(): boolean {
@@ -126,7 +130,7 @@ export class MobileUI implements Component {
   private initializeToolbar(): void {
     this.toolbar = new TouchToolbar({
       sendInput: (data) => this.callbacks.sendInput(data),
-      sendComposed: (text) => this.callbacks.sendComposed(text),
+      sendComposed: (text) => this.sendComposed(text),
       onCmd: () => this.openCommandMenu(),
       onFontStep: (direction) => stepTerminalFontSize(direction),
       onRepaint: () => this.callbacks.onRepaint(),
@@ -151,6 +155,9 @@ export class MobileUI implements Component {
     }
     this.strip.show();
     this.refresh();
+    // The phone is for answering agents, so it opens on the queue; the
+    // terminal is one tap away through [open], or back from the queue.
+    if (!this.activeQueue) this.openQueue();
 
     // Pinch anywhere on the tab content to change the terminal font size.
     // A CSS scale previews the gesture; the real reflow happens once at the end.
@@ -407,6 +414,35 @@ export class MobileUI implements Component {
       });
   }
 
+  /**
+   * The toolbar shows what the screen on top can use: everything over the
+   * terminal and the other screens, and on the queue only a composer for a
+   * card that takes a reply.
+   */
+  private fitToolbar(): void {
+    const queue = this.activeQueue;
+    const onQueue = queue !== null && this.screenManager.current() === queue;
+    this.toolbar?.setParts({
+      keys: !onQueue,
+      composer: !onQueue || queue.replyTarget() !== null,
+    });
+  }
+
+  /**
+   * The composer's text goes to the queue's card in hand when the queue is
+   * showing one that takes a reply, and to the active tab otherwise.
+   */
+  private sendComposed(text: string): void {
+    const queue = this.activeQueue;
+    const target = queue && this.screenManager.current() === queue ? queue.replyTarget() : null;
+    if (queue && target) {
+      this.callbacks.getActiveWs().replySession(target.id, text);
+      queue.replied(target.id);
+      return;
+    }
+    this.callbacks.sendComposed(text);
+  }
+
   private requestSessions(): void {
     const ws = this.callbacks.getActiveWs();
     if (ws.isConnected()) ws.requestSessionList();
@@ -450,6 +486,10 @@ export class MobileUI implements Component {
         this.focusTerminal();
       },
       onAnswer: (id, key) => this.callbacks.answerSession(id, key),
+      onReplyTarget: (target) => {
+        this.toolbar?.setPlaceholder(target ? `reply to ${target.name}…` : DEFAULT_PLACEHOLDER);
+        this.fitToolbar();
+      },
       onBack: () => {
         this.screenManager.pop();
         this.activeQueue = null;

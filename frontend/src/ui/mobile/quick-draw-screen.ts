@@ -60,6 +60,8 @@ export interface QuickDrawCallbacks {
   onBack: () => void;
   /** Ask for fresh sessions; called on a timer while the screen shows. */
   requestRefresh: () => void;
+  /** The card in hand changed: the session a typed reply would go to, or null. */
+  onReplyTarget?: (target: { id: string; name: string } | null) => void;
 }
 
 /**
@@ -112,6 +114,7 @@ export class QuickDrawScreen implements MobileScreen {
   /** The wait on show, so a redraw of the same card keeps the selection. */
   private shownKey: string | null = null;
   private dealtAt = 0;
+  private replyTo: { id: string; name: string } | null = null;
   /** A waiting card the user tapped to bring to the front. */
   private front: string | null = null;
   /** When each wait was first seen here, so a session joining the queue is marked. */
@@ -132,13 +135,8 @@ export class QuickDrawScreen implements MobileScreen {
     this.body.className = "mobile-screen-body";
     this.element.appendChild(this.body);
 
-    const statusline = document.createElement("div");
-    statusline.className = "mobile-screen-statusline";
-    statusline.innerHTML =
-      `<span><span class="status-mode">QUEUE</span></span>` +
-      `<span style="flex:1"></span>` +
-      `<span class="help-hint">blocked first · swipe → back</span>`;
-    this.element.appendChild(statusline);
+    // No statusline: the header already names the screen, and the card's
+    // controls take the bottom of it.
 
     this.nav = new MenuNav({
       getOptions: () => this.optionEls,
@@ -194,7 +192,16 @@ export class QuickDrawScreen implements MobileScreen {
     }
 
     if (top) this.renderCard(top.session, top.kind, now);
-    else this.renderEmpty(skipped.length);
+    else this.renderEmpty(stack, skipped.length);
+
+    // Only a finished turn takes typed text: on a dialog, letters are the
+    // dialog's own shortcuts ("y" approves in Codex), so it keeps its buttons.
+    // The backend types the reply in, so no tab on the session is needed.
+    const replyable = top && top.kind === "finished" ? { id: top.session.id, name: top.session.name } : null;
+    if (replyable?.id !== this.replyTo?.id) {
+      this.replyTo = replyable;
+      this.callbacks.onReplyTarget?.(replyable);
+    }
 
     // A new card starts with nothing selected, so a stray Enter does nothing
     // and no row looks like the one to press; j/k pick one.
@@ -246,7 +253,26 @@ export class QuickDrawScreen implements MobileScreen {
     return line;
   }
 
-  private renderEmpty(skipped: number): void {
+  /**
+   * Nothing waits: the screen is the phone's home, so it lists the other
+   * sessions to open instead of ending in a blank page.
+   */
+  private renderEmpty(stack: HTMLElement, skipped: number): void {
+    const others = this.callbacks.getSessions().filter((s) => drawQueue([s]).length === 0);
+    for (const session of others) {
+      const el = this.addOption(stack, "", "quick-draw-waiting quick-draw-session", () =>
+        this.callbacks.onGoTo(session.id),
+      );
+      el.dataset["session"] = session.id;
+      el.innerHTML =
+        `<div class="quick-draw-who"><span class="quick-draw-name">` +
+        (session.group
+          ? `<span class="quick-draw-group" style="color: ${escapeHtml(session.groupColour ?? "inherit")}">${escapeHtml(session.group)}</span> `
+          : "") +
+        `${escapeHtml(session.name)}</span>` +
+        `<span class="quick-draw-what" data-state="${session.attention === "working" ? "working" : "quiet"}">` +
+        `${session.attention === "working" ? "working" : "quiet"}</span></div>`;
+    }
     const card = document.createElement("div");
     card.className = "quick-draw-current quick-draw-empty";
     card.textContent = "nothing waiting";
@@ -330,6 +356,17 @@ export class QuickDrawScreen implements MobileScreen {
     });
   }
 
+  /** The session a reply typed now would go to, or null when the card in hand takes none. */
+  replyTarget(): { id: string; name: string } | null {
+    return this.replyTo;
+  }
+
+  /** A reply went to the card in hand: deal the next one. */
+  replied(id: string): void {
+    if (this.shownKey && this.shownKey.startsWith(`${id}@`)) this.answered.add(this.shownKey);
+    this.render();
+  }
+
   /** A one-line option row; long labels are cut short so every row is the same height. */
   private addOption(container: HTMLElement, label: string, className: string, action: () => void): HTMLElement {
     const el = document.createElement("div");
@@ -392,6 +429,11 @@ export class QuickDrawScreen implements MobileScreen {
   }
 
   onHide(): void {
+    // Off screen, the queue is no longer where typed text goes.
+    if (this.replyTo) {
+      this.replyTo = null;
+      this.callbacks.onReplyTarget?.(null);
+    }
     if (this.refreshTimer !== null) {
       clearInterval(this.refreshTimer);
       this.refreshTimer = null;

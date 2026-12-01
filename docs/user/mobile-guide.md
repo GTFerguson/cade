@@ -1,7 +1,7 @@
 ---
 title: Mobile Guide
 created: 2026-02-02
-updated: 2026-11-30
+updated: 2026-12-01
 status: active
 tags: [user, mobile, guide]
 ---
@@ -71,11 +71,15 @@ The same markers appear next to each tab in the **[cmd]** menu.
 
 The count in brackets on the session strip, for example **[3]**, is how many sessions want you, in any workspace: orange while one is blocked, cyan when only finished turns are waiting. Tap it to open the queue, and again to close it. **[cmd] → [queue]** opens it too.
 
+The phone opens on the queue. When nothing is waiting, it lists your other sessions (working or quiet); tap one to open it.
+
 The queue shows the sessions that want you as a stack of cards. The one to deal with is at the bottom, with what it wants, its answers and **[open]** / **[next]** all together under your thumb. The rest stack above it, the next one nearest, each showing its session, what it is waiting for and for how long; tap one to bring it to the front. A session that starts waiting while the queue is open joins the stack marked **new**. The order is: agents waiting for permission first, then agents with a question, then agents that have finished their turn, and within each the one that has waited longest. The menu entry says how many are waiting, for example "2 blocked · 1 finished".
 
 A card shows the session and its workspace, what it is waiting for and for how long, and what it wants (the command, or the question). The controls sit at the bottom of the screen and stay in the same place from one card to the next.
 
 For a Claude Code or Codex session open on this phone, the prompt's own choices are listed above the bottom row with their numbers, worded as the prompt words them: **Yes** in green, **No** in red, and anything that allows more than this one request ("don't ask again", "switch to auto mode", "accept edits") in orange. For Codex, the card shows the command it wants to run. A question's answers are listed the same way, uncoloured. Tapping one answers the prompt and deals the next card. A newly dealt card ignores taps on its answers for half a second, so a double tap cannot answer two prompts. Answering this way does not change the size of the terminal on your desktop. A question that needs typing, or lets you pick several answers, has no answers listed: use **[open]**. A card for any other session shows the bottom of its screen, if this phone has it open, and offers **[open]**.
+
+A card for a finished turn shows what the agent said last. Type your reply in the box at the bottom, which says who it goes to ("reply to padarax…"), and send: it goes straight into that session, even one you have never opened on the phone, and the next card is dealt. Permission and question cards are answered with their buttons instead, and the box is hidden for them.
 
 Tap **[open]** to open the session and answer it there, or **[next]** to skip to the next card. A skipped card goes to the top of the stack; when nothing else is left, **[show n skipped]** brings them back. With a keyboard, j/k move, l, space or Enter choose, and h goes back; nothing is selected on a new card, so Enter never answers a prompt by itself. A prompt answered somewhere else, on the desktop for example, leaves the queue within a few seconds.
 

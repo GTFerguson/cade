@@ -181,6 +181,13 @@
 }
 
 /* Key strip: fixed-width keys, scrolls sideways on narrow phones */
+/* Screens that answer with their own rows hide what they cannot use (see
+   TouchToolbar.setParts). */
+.touch-toolbar.no-keys .touch-keys,
+.touch-toolbar.no-composer .touch-composer {
+  display: none;
+}
+
 .touch-keys {
   display: flex;
   flex-direction: row;
@@ -986,6 +993,23 @@
   background: var(--bg-secondary);
   overflow-x: auto;
   white-space: pre;
+}
+
+/* An agent's closing reply reads as text: wrapped, a size down from a
+   one-line command, and scrolling inside the card when it is long. */
+.mobile-quick-draw .quick-draw-card[data-kind="finished"] .quick-draw-message {
+  font-size: 13px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+}
+
+/* On the home screen with nothing waiting: sessions to open, quietly. */
+.mobile-quick-draw .quick-draw-session .quick-draw-what[data-state="working"] {
+  color: var(--accent-blue);
+}
+
+.mobile-quick-draw .quick-draw-session .quick-draw-what[data-state="quiet"] {
+  color: var(--text-muted);
 }
 
 .mobile-quick-draw .quick-draw-current.quick-draw-empty {

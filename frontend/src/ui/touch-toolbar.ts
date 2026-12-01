@@ -197,6 +197,22 @@ export class TouchToolbar implements Component {
     this.autosize();
   }
 
+  /**
+   * Show only what the screen on top can use. The queue answers with its own
+   * rows, so it hides the terminal keys, and the composer too unless the card
+   * in hand takes a typed reply. The bar's height follows, and every screen
+   * sits on it through --touch-toolbar-height.
+   */
+  setParts(parts: { keys: boolean; composer: boolean }): void {
+    this.toolbar.classList.toggle("no-keys", !parts.keys);
+    this.toolbar.classList.toggle("no-composer", !parts.composer);
+  }
+
+  /** What the empty composer says it will send to. */
+  setPlaceholder(text: string): void {
+    if (this.composer) this.composer.placeholder = text;
+  }
+
   /** Send the composer's text (if any) and clear it. */
   submitComposer(): void {
     if (!this.composer) return;
