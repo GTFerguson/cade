@@ -1241,6 +1241,8 @@ class ConnectionHandler:
                 await self._handle_repaint(data)
             elif msg_type == MessageType.LIST_SESSIONS:
                 await self._send_session_list()
+            elif msg_type == MessageType.REPLY_SESSION:
+                await self._handle_reply_session(data)
             elif msg_type == MessageType.LIST_FILES:
                 await self._handle_list_files(data)
             elif msg_type == MessageType.GET_FILE_DIFF:
@@ -1459,6 +1461,19 @@ class ConnectionHandler:
             await self._broadcast_pty_size(session_key, exclude_self=True)
         else:
             await self._send_pty_size(session_key)
+
+    async def _handle_reply_session(self, data: dict) -> None:
+        """A reply from the phone's queue to a session it may have no tab on."""
+        if self._kiosk_mode:
+            return
+        from backend.terminal.reply import reply_to_session
+        from backend.terminal.sessions import get_registry
+
+        session = get_registry().get(data.get("sessionId") or "")
+        text = data.get("text")
+        if session is None or not isinstance(text, str):
+            return
+        await reply_to_session(session, text)
 
     async def _handle_repaint(self, data: dict) -> None:
         if self._kiosk_mode or self._session is None:

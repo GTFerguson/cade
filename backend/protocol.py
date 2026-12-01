@@ -25,6 +25,7 @@ class MessageType:
     PING = "ping"  # Liveness probe: { type, t?: number } — answered with PONG carrying the same t
     REPAINT = "repaint"  # Ask the TUI in a terminal to redraw itself: { type, sessionKey?: str }
     LIST_SESSIONS = "list-sessions"  # Request live PTY sessions on this backend: { type }
+    REPLY_SESSION = "reply-session"  # Submit a reply to any session's agent, no tab needed: { type, sessionId, text }
     LIST_FILES = "list-files"  # Flat project file list for search: { type, root?: str }
     GET_FILE_DIFF = "get-file-diff"  # Git diff of one file against HEAD: { type, path: str, root?: str }
     GET_LATEST_PLAN = "get-latest-plan"  # Request most recent plan file: { type }

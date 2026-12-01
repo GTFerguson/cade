@@ -64,7 +64,13 @@ def main():
         "cwd": data.get("cwd") or os.getcwd(),
         "event": event,
         "notification_type": data.get("notification_type"),
-        "message": data.get("message") or data.get("last-assistant-message"),
+        # Claude Code's Stop names it last_assistant_message, Codex's notify
+        # last-assistant-message: the reply a phone shows on a finished card.
+        "message": (
+            data.get("message")
+            or data.get("last_assistant_message")
+            or data.get("last-assistant-message")
+        ),
     }
     if event == "PermissionRequest":
         payload["tool_name"] = data.get("tool_name")

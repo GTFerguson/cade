@@ -98,6 +98,10 @@ class TestPromptText:
     def test_a_long_command_is_cut_short(self):
         assert len(prompt_text("Bash", {"command": "x" * 1000})) == 160
 
+    def test_a_long_closing_reply_is_kept_but_bounded(self):
+        stop = AttentionEvent(session_id="s", cwd=None, event="Stop", message="x" * 10_000)
+        assert len(attention_text(stop)) == 4000
+
     def test_only_a_permission_request_replaces_the_message(self):
         note = AttentionEvent(session_id="s", cwd=None, event="Notification", message="hi")
         req = AttentionEvent(session_id="s", cwd=None, event="PermissionRequest", tool_name="Bash", tool_input={"command": "ls"})

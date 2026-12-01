@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 
 from backend.protocol import SessionKey
 from backend.terminal.attention import AgentTitleWatch
+from backend.terminal.reply import BracketedPasteWatch
 from backend.terminal.pty import PTYManager
 from backend.models import TerminalSize
 
@@ -123,6 +124,9 @@ class TerminalState:
     controller: str | None = None
     # Follows the agent's terminal title; unset on a plain shell terminal.
     title_watch: AgentTitleWatch | None = field(default=None, repr=False)
+    # Whether the program wants pastes bracketed, for replies sent from a
+    # device with no tab on the session (backend/terminal/reply.py).
+    paste_watch: BracketedPasteWatch = field(default_factory=BracketedPasteWatch, repr=False)
 
     @property
     def first_seq(self) -> int:
@@ -188,6 +192,7 @@ class TerminalState:
         try:
             async for data in self.pty.read():
                 self.publish(data)
+                self.paste_watch.feed(data)
                 if self.title_watch is not None:
                     self.title_watch.feed(data)
         except asyncio.CancelledError:

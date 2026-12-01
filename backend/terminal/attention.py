@@ -116,6 +116,11 @@ QUESTION_TOOL = "AskUserQuestion"
 # Longest tool input quoted in a message, which also titles a push.
 MAX_PROMPT_TEXT = 160
 
+# Longest message kept with a session's attention: enough for an agent's
+# closing reply on a phone card, bounded because every client listing
+# sessions receives it.
+MAX_ATTENTION_MESSAGE = 4000
+
 
 def prompt_text(tool_name: str, tool_input: dict | None) -> str:
     """A permission dialog in one line: the tool and what it would do."""
@@ -139,7 +144,7 @@ def attention_text(event: AttentionEvent) -> str | None:
     """The message a state change carries."""
     if event.event == "PermissionRequest":
         return prompt_text(event.tool_name or "a tool", event.tool_input)
-    return event.message
+    return event.message[:MAX_ATTENTION_MESSAGE] if event.message else event.message
 
 
 def attention_from_event(event: AttentionEvent) -> str | None | bool:

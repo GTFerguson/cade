@@ -1,7 +1,7 @@
 ---
 title: Remote Sessions
 created: 2026-10-14
-updated: 2026-11-30
+updated: 2026-12-01
 status: active
 tags: [technical, backend, frontend, sessions, mobile, transport, attention, push]
 ---
@@ -116,6 +116,8 @@ A waiting session also records what it wants, `PTYSession.attention_kind`: `"que
 
 `PermissionRequest` exists because the `Notification` hook cannot tell a question from a permission: in a Claude Code 2.1 session on 27 November 2026, an `AskUserQuestion` dialog raised `permission_prompt` "Claude needs your permission", the same as a Bash approval. `PermissionRequest` fires as the dialog appears with `tool_name` and `tool_input`, and `prompt_text` turns those into the message ("Bash: touch a.txt", or the question itself). It did not fire for calls auto mode approved. The `permission_prompt` notification comes about six seconds later and only while the dialog is still open, so it, not `PermissionRequest`, sends the push (`is_late_reminder`, `push_attention`): a dialog answered at the desk never reaches the phone. The hook script must print nothing, because output from a `PermissionRequest` hook is read as its decision on the dialog; a test runs the generated script and checks it stays silent, and the same session showed that a silent hook leaves the dialog for the user. Claude Code waits for the hook before showing the dialog, so the script gives up on the backend after one second for this event. The kind is kept only while the state is `input` (`apply_attention`) and is carried across an in-place upgrade. `attention_at` moves only when the state itself changes, so a prompt that rewords itself keeps its place in the phone's queue, which deals the longest wait first.
 
+A finished turn keeps the agent's closing reply as its message, up to `MAX_ATTENTION_MESSAGE`: the hook script forwards Claude Code's `Stop` field `last_assistant_message` and Codex's `last-assistant-message` (the field names checked against Claude Code 2.1.332 on 1 December 2026), so the phone's queue can show what the agent said before the user replies.
+
 Changes are broadcast to the session's clients as `session-attention` (with `kind`) and included in the session listing (`attentionKind`, `attentionAt`). The frontend shows them on the session strip and in the menu, raises a browser `Notification` when the page is hidden (`frontend/src/ui/attention-notify.ts`), and the backend sends a Web Push for `input` and `idle`.
 
 ## Web Push and the installable app
@@ -139,6 +141,10 @@ The frontend registers `sw.js` in production builds under the base path (`fronte
 | Push TTL | `PUSH_TTL_SECONDS` in `push.py` | 10 min |
 | File list cap | `DEFAULT_FILE_LIMIT` in `listing.py` | 20 000 |
 | Point Tailscale Serve at the backend | `[phone] tailscale-serve` in `behavior.toml` | off |
+
+## Replying without a tab
+
+`reply-session` (`{ sessionId, text }`) lets a client answer any session's agent on this backend, whether or not it is attached to that session: the phone's queue uses it for finished turns. `backend/terminal/reply.py` writes the text to the agent terminal as one paste and then Enter, without claiming control of the terminal's size, and clears the session's attention as a keystroke would. Whether to bracket the paste comes from `BracketedPasteWatch`, which follows the program's DECSET 2004 switches in the terminal's output. It starts on, because Claude Code, Codex and bash all ask for bracketed paste and a terminal carried over by an in-place upgrade may have asked before the output the new watch sees. Without brackets a multi-line reply would be submitted at its first line.
 
 ## Reaching the backend over Tailscale
 
