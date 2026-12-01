@@ -1,4 +1,5 @@
 import { defineConfig } from "vite";
+import { desktopShellCss } from "./tooling/desktop-shell-css";
 import { resolve, dirname } from "path";
 import { fileURLToPath } from "url";
 
@@ -13,6 +14,13 @@ const base = process.env.VITE_BASE_PATH || "/";
 export default defineConfig({
   base,
   root: ".",
+  css: {
+    postcss: {
+      // The desktop app never takes the phone layout, however narrow its
+      // viewport (see tooling/desktop-shell-css.ts).
+      plugins: [desktopShellCss()],
+    },
+  },
   publicDir: "public",
   build: {
     outDir: "dist",

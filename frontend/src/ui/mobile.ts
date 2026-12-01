@@ -9,6 +9,7 @@
 import type { Component, FileChangesMessage, LiveSessionInfo } from "../types";
 import { sessionsToAdopt } from "../tabs/tab-manager";
 import { openExternal } from "@core/platform/tauri-bridge";
+import { usesPhoneLayout } from "../platform/shell-kind";
 import type { WebSocketClient } from "../platform/websocket";
 import { TouchToolbar } from "./touch-toolbar";
 import { ScreenManager } from "./mobile/screen-manager";
@@ -30,7 +31,6 @@ import {
   stepTerminalFontSize,
 } from "../terminal/font-size";
 
-const MOBILE_BREAKPOINT = 768;
 
 /** What the composer says when it sends to the active tab. */
 const DEFAULT_PLACEHOLDER = "prompt…";
@@ -108,7 +108,7 @@ export class MobileUI implements Component {
   }
 
   static isMobile(): boolean {
-    return window.innerWidth <= MOBILE_BREAKPOINT;
+    return usesPhoneLayout();
   }
 
   initialize(): void {

@@ -4,6 +4,7 @@
  */
 
 import type { Component, LayoutProportions } from "./types";
+import { usesPhoneLayout } from "../platform/shell-kind";
 
 const DEFAULT_PROPORTIONS: LayoutProportions = {
   fileTree: 0.13,
@@ -11,7 +12,6 @@ const DEFAULT_PROPORTIONS: LayoutProportions = {
   viewer: 0.3,
 };
 
-const MOBILE_BREAKPOINT = 768;
 
 export class Layout implements Component {
   private proportions: LayoutProportions;
@@ -36,7 +36,7 @@ export class Layout implements Component {
    * Check if current viewport is mobile-sized.
    */
   isMobile(): boolean {
-    return window.innerWidth <= MOBILE_BREAKPOINT;
+    return usesPhoneLayout();
   }
 
   /**

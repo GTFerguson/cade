@@ -9,6 +9,11 @@ import "../styles/main.css";
 import { loadFonts } from "./terminal/web-fonts";
 import { installFileDropHandling } from "./terminal/file-drop";
 import { installShellListeners } from "./platform/shell-listeners";
+import { markShell } from "./platform/shell-kind";
+
+// Before anything renders: the desktop app never takes the phone layout,
+// and its CSS keys off this mark (tooling/desktop-shell-css.ts).
+markShell();
 
 // Kick the bundled monospace fetch immediately so the network request is
 // in flight before any UI mounts. The actual await happens inside

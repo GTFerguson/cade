@@ -130,7 +130,7 @@ The tab bar uses these variables for its grid columns, keeping tabs aligned abov
 
 **Mobile Layout:**
 
-- Activated when viewport width <= 768px
+- Activated when `usesPhoneLayout()`: viewport width <= 768px, outside the desktop app
 - Hides FileTree, resize handles, Viewer panes, and tab bar
 - Terminal expands to full viewport
 - Adds `mobile-layout` class to container
@@ -139,7 +139,7 @@ The tab bar uses these variables for its grid columns, keeping tabs aligned abov
 
 | Method | Description |
 |--------|-------------|
-| `isMobile()` | Returns true if viewport <= 768px |
+| `isMobile()` | Returns `usesPhoneLayout()`: viewport <= 768px, outside the desktop app |
 | `getContainers()` | Returns references to pane DOM elements |
 | `resetProportions()` | Restores default 20/50/30 split |
 
@@ -625,11 +625,9 @@ A desktop window cannot be inspected from outside, so the page reports what it w
 
 ### Detection
 
-Mobile mode triggers at viewport width <= 768px. This breakpoint is defined in:
+Mobile mode triggers at viewport width <= `PHONE_LAYOUT_MAX_WIDTH` (768px) in a browser, never in the desktop app. Code asks `usesPhoneLayout()` (`platform/shell-kind.ts`), which `Layout`, `MobileUI` and `Splash` all use. The CSS keeps its `@media (max-width: 768px)` blocks, and a build step (`frontend/tooling/desktop-shell-css.ts`, registered in `vite.config.ts`) scopes their rules to `:root:not([data-shell="desktop"])` and repeats the `(min-width: 769px)` rules, which hide the phone-only parts, unconditionally for `:root[data-shell="desktop"]`. `markShell()` sets that mark first thing in `main.ts`.
 
-- `layout.ts`: `MOBILE_BREAKPOINT` constant
-- `mobile.ts`: `MOBILE_BREAKPOINT` constant
-- `main.css`: `@media (max-width: 768px)`
+The desktop app is excluded because its viewport can be narrow without being a phone: a small window, or its own page zoom (Ctrl+=, enabled in `tauri.conf.json`), which divides the CSS width. On 1 December 2026 a zoomed desktop window measured 411px and switched to the phone layout, which a reload could not undo because the zoom persists.
 
 ### Layout Switching
 

@@ -18,13 +18,13 @@ import {
   runDismiss,
 } from "./splash-effects";
 import { initGoogleAuth } from "../auth/googleAuth";
+import { usesPhoneLayout } from "../platform/shell-kind";
 
 export interface SplashOption {
   label: string;
   action: () => void;
 }
 
-const MOBILE_BREAKPOINT = 768;
 
 export class Splash {
   private element: HTMLElement;
@@ -48,7 +48,7 @@ export class Splash {
   private static TOTAL_STEPS = 4;
 
   constructor(container: HTMLElement) {
-    this.isMobile = window.innerWidth <= MOBILE_BREAKPOINT;
+    this.isMobile = usesPhoneLayout();
     this.logo = this.isMobile ? CADE_LOGO_MOBILE : CADE_LOGO;
 
     this.element = document.createElement("div");

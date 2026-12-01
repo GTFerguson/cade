@@ -8,7 +8,7 @@ tags: [user, mobile, guide]
 
 # Mobile Guide
 
-On a screen 768px wide or narrower CADE switches to a phone layout: the terminal fills the screen, a session strip sits above it and an input bar below. You can drive any session running on the backend, including ones you started on the desktop.
+In a browser on a screen 768px wide or narrower, CADE switches to a phone layout (the desktop app never does, however small or zoomed its window): the terminal fills the screen, a session strip sits above it and an input bar below. You can drive any session running on the backend, including ones you started on the desktop.
 
 ## Interface Overview
 

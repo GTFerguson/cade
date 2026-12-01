@@ -1,7 +1,7 @@
 ---
 title: Visual Design Philosophy
 created: 2026-02-04
-updated: 2026-05-30
+updated: 2026-12-01
 status: complete
 tags: [design, ui, ux, philosophy]
 ---
@@ -558,7 +558,7 @@ Used for both initial connection auth and mid-session re-auth.
 
 ### Mobile Adaptation
 
-CADE adapts to touch devices (≤768px) with enlarged targets and gesture navigation.
+CADE adapts to touch devices (≤768px, in a browser) with enlarged targets and gesture navigation. The desktop app always keeps the desktop layout, however narrow or zoomed its window.
 
 **Touch Toolbar** (`.touch-toolbar`):
 - Fixed bottom bar, 48px height
