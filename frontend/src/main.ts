@@ -359,6 +359,13 @@ class App {
     this.tabBar.on("update-reload", () => WebSocketClient.reloadForUpdate());
     this.tabBar.setUpdateReady(WebSocketClient.isUpdateReady());
     WebSocketClient.onUpdateReady(() => {
+      // The phone layout hides the tab bar and its marker, so an offer would
+      // never be seen and the phone would stay on the old interface. A phone
+      // takes the update at once: it reopens its tabs without asking.
+      if (MobileUI.isMobile()) {
+        WebSocketClient.reloadForUpdate();
+        return;
+      }
       this.tabBar?.setUpdateReady(true);
       // The desktop window cannot be inspected, so the page reports what it
       // drew: whether the marker is in the bar and where it ended up.
