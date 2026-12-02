@@ -246,4 +246,22 @@ describe("saved state", () => {
     expect(order(restored)).toBe("w1 w2 h1");
     expect([...restored.getCollapsedGroups()]).toEqual(["Home"]);
   });
+
+  it("restores only the tabs it is told to keep, moving off an active tab left behind", async () => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({
+      version: 2,
+      activeTabId: "gone",
+      collapsedGroups: [],
+      tabs: [
+        { id: "gone", projectPath: "/p/gone", name: "gone" },
+        { id: "k1", projectPath: "/p/k1", name: "k1" },
+        { id: "k2", projectPath: "/p/k2", name: "k2" },
+      ],
+    }));
+    const restored = new TabManager();
+    expect(restored.savedTabIds()).toEqual(["gone", "k1", "k2"]);
+    await restored.restoreSession(new Set(["k1", "k2"]));
+    expect(order(restored)).toBe("k1 k2");
+    expect(restored.getActiveTabId()).toBe("k1");
+  });
 });

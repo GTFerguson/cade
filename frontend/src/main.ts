@@ -29,6 +29,7 @@ import { HelpOverlay } from "./ui/help-overlay";
 import { ThemeSelector } from "./ui/theme-selector";
 import { KeybindingManager } from "./input/keybindings";
 import { MobileUI } from "./ui/mobile";
+import { phoneLanding } from "./ui/mobile/landing";
 import { notifyAttention } from "./ui/attention-notify";
 import { sessionTitleFromTerminal, tabDisplayName } from "./tabs/session-title";
 import { registerServiceWorker } from "./push";
@@ -443,8 +444,9 @@ class App {
       }
       void this.handleResumeSession();
     } else {
-      // Always show splash on startup - user chooses to resume or start fresh
-      this.showStartSplash();
+      // Always show splash on startup - user chooses to resume or start fresh.
+      // A phone is taken straight to a running session instead.
+      this.showStartSplash({ land: MobileUI.isMobile() });
     }
 
     this.initMobileUIIfNeeded();
@@ -862,13 +864,6 @@ class App {
       // Step 2: WebSocket connecting
       this.startSplash.setProgress(2, "connecting");
 
-      // Step 3: backend acknowledged connection
-      const onConnected = () => {
-        tab.ws.off("connected", onConnected);
-        this.startSplash?.setProgress(3, "starting shell");
-      };
-      tab.ws.on("connected", onConnected);
-
       // Step 4: shell produced output → dismiss
       const onFirstOutput = () => {
         tab.ws.off("output", onFirstOutput);
@@ -876,6 +871,21 @@ class App {
         this.hideStartSplash();
       };
       tab.ws.on("output", onFirstOutput);
+
+      // Step 3: backend acknowledged connection
+      const onConnected = () => {
+        tab.ws.off("connected", onConnected);
+        // The phone opens on its queue, which covers the terminal, so it
+        // need not wait for output: a quiet session sends none, and the
+        // splash would sit until its timeout.
+        if (MobileUI.isMobile()) {
+          tab.ws.off("output", onFirstOutput);
+          this.hideStartSplash();
+          return;
+        }
+        this.startSplash?.setProgress(3, "starting shell");
+      };
+      tab.ws.on("connected", onConnected);
     }
 
     // The socket is attached to exactly this tab's session, so every
@@ -1185,7 +1195,7 @@ class App {
    * When accessing via browser on a remote server, shows simplified options
    * since "LOCAL" means the server's filesystem and "REMOTE" is redundant.
    */
-  private showStartSplash(): void {
+  private showStartSplash({ land = false }: { land?: boolean } = {}): void {
     if (this.startSplash?.isVisible()) return;
     if (!this.tabContentContainer) return;
 
@@ -1196,13 +1206,38 @@ class App {
       this.showAuthSplash("Server", (token) => {
         if (token) {
           setAuthToken(token);
-          this.showStartSplashMenu();
+          if (land) void this.landPhone();
+          else this.showStartSplashMenu();
         }
       });
       return;
     }
 
-    this.showStartSplashMenu();
+    if (land) void this.landPhone();
+    else this.showStartSplashMenu();
+  }
+
+  /**
+   * A phone opens on a running session so its queue is the first thing
+   * seen (see ui/mobile/landing.ts); the menu only when nothing is running.
+   */
+  private async landPhone(): Promise<void> {
+    if (!this.tabContentContainer) return;
+    this.startSplash = new Splash(this.tabContentContainer);
+    this.startSplash.setLoading();
+    const landing = phoneLanding(this.tabManager.savedTabIds(), await WebSocketClient.fetchSessionList());
+    if (!landing) {
+      this.startSplash.hide();
+      this.startSplash = null;
+      this.showStartSplashMenu();
+      return;
+    }
+    if (landing.kind === "attach") {
+      this.attachFromSplash(landing.session);
+      return;
+    }
+    this.startSplashTimeout();
+    void this.handleResumeSession(landing.keep);
   }
 
   /**
@@ -1427,11 +1462,11 @@ class App {
    * token (stored in the profile, not in tab state) is attached to the
    * WebSocket before connecting.
    */
-  private async handleResumeSession(): Promise<void> {
+  private async handleResumeSession(keep?: Set<string>): Promise<void> {
     this.resumeInProgress = true;
 
     try {
-      await this.tabManager.restoreSession();
+      await this.tabManager.restoreSession(keep);
       await this.profileManager.loadProfiles();
 
       const tabs = [...this.tabManager.getTabs()];
@@ -1487,6 +1522,9 @@ class App {
     if (activeTab) {
       this.handleTabSwitch(activeTab);
     }
+    // Restored tabs arrive without the tab events that start the phone's
+    // layer, so a resumed phone would otherwise show a bare terminal.
+    this.initMobileUIIfNeeded();
   }
 
   /**

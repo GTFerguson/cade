@@ -653,9 +653,15 @@ When crossing the breakpoint:
 - Touch toolbar and overflow menu respect safe area insets
 - Virtual keyboard detection via `visualViewport` API repositions the toolbar
 
+### Landing
+
+The queue lives on an open tab, so a phone that opened on the start splash's menu made the user attach a session at random before it could see what was waiting. On a phone, startup (`showStartSplash({ land })` in `main.ts`) fetches the live sessions and lets `phoneLanding()` (`ui/mobile/landing.ts`) choose: the phone's saved tabs that are still alive, restored with `restoreSession(keep)`, else the session `drawQueue` deals first, else the most recently active one, adopted. Saved tabs whose session has ended are dropped rather than reopened, since reopening one starts a new shell in an old project. The menu shows only when nothing is alive. Only startup lands this way: closing the last tab still shows the menu.
+
+A phone dismisses the loading splash when the session connects rather than on its first output, because the queue covers the terminal and an attached quiet session sends no output (the splash would sit for its 15 s timeout). `handleResumeSession` starts `MobileUI` itself: restored tabs arrive without the tab events that otherwise start it, which left a resumed phone, including one reloading after an upgrade, on a bare terminal.
+
 ### Multi-Device Sessions
 
-Mobile and desktop clients connect to the same server session simultaneously; a phone finds the desktop's sessions through the command menu's "on server" list and adopts one. The substrate (one reader per PTY, sequenced replay, the controller-owns-size policy, attention state, push) is described in [[remote-sessions]]. Each client still keeps its own viewer state.
+Mobile and desktop clients connect to the same server session simultaneously; a phone lands on one of them (see Landing above) and finds the rest through the command menu's "on server" list. The substrate (one reader per PTY, sequenced replay, the controller-owns-size policy, attention state, push) is described in [[remote-sessions]]. Each client still keeps its own viewer state.
 
 ### Dashboard on Mobile
 

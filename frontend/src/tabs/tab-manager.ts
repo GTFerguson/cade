@@ -124,14 +124,20 @@ export class TabManager {
     return state !== null && state.tabs.length > 0;
   }
 
-  /**
-   * Restore tabs from saved session.
-   */
-  async restoreSession(): Promise<void> {
-    const state = this.loadState();
+  /** Ids of the tabs in the saved session. */
+  savedTabIds(): string[] {
+    return this.loadState()?.tabs.map((t) => t.id) ?? [];
+  }
 
-    if (state && state.tabs.length > 0) {
-      for (const tabInfo of arrangeByGroup(state.tabs)) {
+  /**
+   * Restore tabs from saved session; with `keep`, only the tabs it names.
+   */
+  async restoreSession(keep?: Set<string>): Promise<void> {
+    const state = this.loadState();
+    const saved = state?.tabs.filter((t) => !keep || keep.has(t.id)) ?? [];
+
+    if (state && saved.length > 0) {
+      for (const tabInfo of arrangeByGroup(saved)) {
         const tabState = this.createTabState(tabInfo);
         this.tabs.set(tabInfo.id, tabState);
       }
@@ -140,7 +146,7 @@ export class TabManager {
       if (this.tabs.has(activeId)) {
         this.activeTabId = activeId;
       } else {
-        this.activeTabId = state.tabs[0]!.id;
+        this.activeTabId = saved[0]!.id;
       }
       this.rememberActive();
 

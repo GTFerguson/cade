@@ -18,11 +18,12 @@ Gary's direction (2 Dec): keep cleaning up and optimising the phone. The phone i
 
 ## Where we are
 
-All committed and pushed to `main`; installed through `8ed594cb` on 2 Dec (see Next actions 1).
+All committed to `main`; installed through `8ed594cb` on 2 Dec. The phone landing below is not yet installed.
 
 - **Queue as the phone's home** (`ui/mobile/quick-draw*.ts`): bars of waiting sessions at the top; the card in hand shows the recent conversation from the agent's transcript (paged, older on scroll up), then the ask, then answers and `[open]`/`[next]` at the bottom. Permission prompts, then questions, then finished turns. Strip count `[n]` opens it. Empty queue lists the other sessions.
 - **Answers** for Claude Code and Codex dialogs, read off the screen of a tab open on the phone; keys checked in scratch sessions (27 and 30 Nov). **Replies** to finished turns from the composer, sent with `reply-session` to any session, no tab needed.
 - **Backend**: attention kind via `PermissionRequest`; closing message from `last_assistant_message`; transcript location from every hook (`transcript_path`, Codex `thread_id`); `get-session-messages`; `reply-session`; `[phone] tailscale-serve` setting.
+- **Phone lands on the queue** (2 Dec, after Gary: "I have to enter a session just to tap the top so i can get into the queue"): startup reopens the phone's still-running tabs or attaches the queue's first session instead of showing the ATTACH menu; the splash goes on connect. Also fixed: a resumed phone (including the reload after an upgrade) never started `MobileUI` and showed a bare terminal. See [[../../technical/core/frontend-architecture#Landing]].
 - **Desktop guard** (`2d01aca3`): the desktop app never takes the phone layout, whatever its zoom or size. Gary hit this on 1 Dec: app zoom (Ctrl+=) shrank the CSS width to 411px.
 - **Phone reaches CADE** through a Cloudflare tunnel behind an Access login, origin Tailscale Serve. Hostnames stay out of this public repo; the private memory note on phone access has them.
 - Seen working by Gary on his phone 1 Dec (login and queue). Not yet seen by him: history on cards, replies, the bars-at-top layout.
@@ -34,7 +35,7 @@ All committed and pushed to `main`; installed through `8ed594cb` on 2 Dec (see N
 
 ## Next actions
 
-1. **Gary to try the 2 Dec install on the phone.** It should reload itself into the new build; if not, one pull-to-refresh. Watch for: history on question and finished cards, replying from a finished card, the bars at the top. Act on what he reports first. `[confirm]`
+1. **Install the landing fix, then Gary tries the phone.** `make install-desktop` (sudo). The old page does the phone's reload into the new build, so it may still land on a bare terminal once; if so, one pull-to-refresh. Watch for: opening straight onto the queue, history on question and finished cards, replying from a finished card, the bars at the top. Act on what he reports first. `[confirm]`
 2. **The terminal view is still crowded** (Gary, 1 Dec: "crowded and obtuse"): the session strip carries name, agent, dots, queue count and PR mark; the key strip has a dozen keys; the lime `send` button is loud. Declutter it in the same spirit as the queue, check in the demo, show him. `[safe]`
 3. **Finished turns never leave the queue** unless someone types into the session. Give a finished card a way to be marked seen without replying, and decide with Gary whether a seen turn leaves the queue or only the count. `[confirm]`
 4. **Answer gaps**: dialog answers need a tab open on the phone (the screen is the only source of the options; a backend screen model would lift this); multi-select and multi-question dialogs get no buttons; Claude Code sessions started before 28 Nov lack the `PermissionRequest` hook until restarted, so their questions show no options. `[safe]`
