@@ -521,6 +521,20 @@ class TestRoute:
         assert session.attention_kind == QUESTION
         assert session.attention_message == "Red or blue?"
 
+    def test_any_hook_records_where_the_transcript_is(self, api_client, temp_dir: Path):
+        client, registry = api_client
+        session = PTYSession(id="live", project_path=temp_dir)
+        registry._sessions["live"] = session
+        res = client.post("/api/sessions/attention", json={
+            "session_id": "live", "event": "PreToolUse", "transcript_path": "/t/abc.jsonl",
+        })
+        assert res.json() == {"status": "ignored"}
+        assert session.transcript_path == "/t/abc.jsonl"
+        client.post("/api/sessions/attention", json={
+            "session_id": "live", "event": "agent-turn-complete", "thread_id": "abc-123",
+        })
+        assert session.codex_thread_id == "abc-123"
+
     def test_irrelevant_event_is_ignored(self, api_client):
         client, _ = api_client
         res = client.post("/api/sessions/attention", json={"event": "PreToolUse"})

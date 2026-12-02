@@ -75,6 +75,12 @@ def main():
     if event == "PermissionRequest":
         payload["tool_name"] = data.get("tool_name")
         payload["tool_input"] = data.get("tool_input")
+    # Where the agent keeps its conversation, so a phone can show the recent
+    # messages: Claude Code names its transcript, Codex its thread.
+    if data.get("transcript_path"):
+        payload["transcript_path"] = data.get("transcript_path")
+    if data.get("thread-id"):
+        payload["thread_id"] = data.get("thread-id")
 
     host = read_setting("host", "localhost")
     port = int(read_setting("port", str(DEFAULT_PORT)))

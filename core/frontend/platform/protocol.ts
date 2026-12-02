@@ -42,6 +42,8 @@ export const MessageType = {
   REPAINT: "repaint",
   LIST_SESSIONS: "list-sessions",
   REPLY_SESSION: "reply-session",
+  GET_SESSION_MESSAGES: "get-session-messages",
+  SESSION_MESSAGES: "session-messages",
   LIST_FILES: "list-files",
   GET_FILE_DIFF: "get-file-diff",
 

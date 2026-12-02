@@ -492,6 +492,9 @@ class AttentionRequest(BaseModel):
     # PermissionRequest only: the tool the dialog asks about, and its input.
     tool_name: str | None = None
     tool_input: dict | None = None
+    # Where the agent keeps its conversation (see backend/terminal/transcript.py).
+    transcript_path: str | None = None
+    thread_id: str | None = None
 
 
 class PushSubscribeRequest(BaseModel):
@@ -836,11 +839,20 @@ def create_app(config: Config | None = None) -> FastAPI:
             tool_name=body.tool_name,
             tool_input=body.tool_input,
         )
-        if attention_from_event(event) is False:
+        relevant = attention_from_event(event) is not False
+        if not relevant and not (body.transcript_path or body.thread_id):
             return JSONResponse({"status": "ignored"})
         session = resolve_session(get_registry().sessions(), body.session_id, body.cwd)
         if session is None:
             return JSONResponse({"status": "no-session"}, status_code=404)
+        # Any hook can say where the transcript is, whether or not it changes
+        # the session's state.
+        if body.transcript_path:
+            session.transcript_path = body.transcript_path
+        if body.thread_id:
+            session.codex_thread_id = body.thread_id
+        if not relevant:
+            return JSONResponse({"status": "ignored"})
         if is_late_reminder(session, event):
             # The dialog is still unanswered after Claude Code's delay; the
             # state and its details came with PermissionRequest. Only the

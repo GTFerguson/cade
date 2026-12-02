@@ -85,3 +85,16 @@ def test_a_claude_code_stop_carries_its_last_message(tmp_path: Path):
 def test_a_codex_turn_carries_its_last_message(tmp_path: Path):
     posted = _run_hook(tmp_path, {"type": "agent-turn-complete", "last-assistant-message": "done"})
     assert posted["message"] == "done"
+
+
+def test_hooks_say_where_the_conversation_is(tmp_path: Path):
+    posted = _run_hook(tmp_path, {
+        "hook_event_name": "Notification", "cwd": str(tmp_path),
+        "transcript_path": "/home/u/.claude/projects/p/abc.jsonl",
+    })
+    assert posted["transcript_path"] == "/home/u/.claude/projects/p/abc.jsonl"
+
+
+def test_codex_says_its_thread(tmp_path: Path):
+    posted = _run_hook(tmp_path, {"type": "agent-turn-complete", "thread-id": "abc-123"})
+    assert posted["thread_id"] == "abc-123"

@@ -1,7 +1,7 @@
 ---
 title: Remote Sessions
 created: 2026-10-14
-updated: 2026-12-01
+updated: 2026-12-02
 status: active
 tags: [technical, backend, frontend, sessions, mobile, transport, attention, push]
 ---
@@ -141,6 +141,10 @@ The frontend registers `sw.js` in production builds under the base path (`fronte
 | Push TTL | `PUSH_TTL_SECONDS` in `push.py` | 10 min |
 | File list cap | `DEFAULT_FILE_LIMIT` in `listing.py` | 20 000 |
 | Point Tailscale Serve at the backend | `[phone] tailscale-serve` in `behavior.toml` | off |
+
+## Recent messages
+
+`get-session-messages` (`{ sessionId, before?, limit? }`) returns a page of a session's conversation as `session-messages` (`{ messages: [{ role, text }], start, total }`), oldest first, ending just before index `before` or at the latest; the phone's queue shows it on the card in hand and asks for the page before `start` when scrolled to the top. It is read from the agent's own transcript (`backend/terminal/transcript.py`): any attention hook can name it, so the endpoint records `transcript_path` (Claude Code sends it with every hook) and `thread_id` (Codex's notify) on the session even for events that change no state, and both survive an in-place upgrade. Codex's file is found by name, `~/.codex/sessions/YYYY/MM/DD/rollout-*-<thread>.jsonl` (`CODEX_HOME` if set). The parsers keep user prompts, the agent's replies and one line per tool call, and skip thinking, tool output, sidechains, meta entries and prompts the agents' own machinery wrote (those starting with `<`). Both formats are internal to the agents, so unrecognised lines are skipped rather than failing the read. A parsed transcript is cached until the file's size or time changes, and read off the event loop. A Codex session has no transcript until its first turn completes, since only then does notify name the thread.
 
 ## Replying without a tab
 

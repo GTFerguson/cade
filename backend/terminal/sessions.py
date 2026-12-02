@@ -260,6 +260,10 @@ class PTYSession:
     attention_message: str | None = None
     # What a waiting agent wants: "permission", "question" or None.
     attention_kind: str | None = None
+    # Where the agent keeps its conversation, learned from its hooks: Claude
+    # Code's transcript file, or the Codex thread its rollout is named after.
+    transcript_path: str | None = None
+    codex_thread_id: str | None = None
     attention_at: float = 0.0
     # Summary of the open pull request for the branch checked out in the
     # project, or None (see backend/pull_requests.py).
