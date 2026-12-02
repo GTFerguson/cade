@@ -1,47 +1,53 @@
 ---
-title: Mobile upgrades: a phone that answers blocked sessions, not a desktop terminal on a small screen
+title: Mobile upgrades: keep cleaning up and optimising the phone experience
 created: 2026-11-27
-updated: 2026-11-27
+updated: 2026-12-02
 status: in-flight
 ---
 
-# Resume: build phase 5 of the organisation roadmap, the mobile experience
+# Resume: keep cleaning up and optimising the mobile experience
 
-Gary chose this as the next stream on 27 Nov. Pull request state, the quick-draw queue and one-tap answers for Claude Code shipped the same day. The reading view is next.
+Gary's direction (2 Dec): keep cleaning up and optimising the phone. The phone is for answering agents, so the queue is its home; the terminal view behind it is still the old crowded layout. He judges by using it: build, screenshot in the demo, show him, iterate. Do not offer mockups to choose from.
 
 ## Governing plans
 
-- **What to build and why**: [[../organisation-and-cleanup-roadmap#5. Mobile experience]]. It holds the items, their key challenges and Gary's answers to the open questions (27 Nov). This file holds only execution state.
-- **Neighbouring plan, separate scope**: [[../remote-access-overhaul]]. It covers device measurement, chat on the phone, QR sign-in and writing up the route a phone uses to reach the desktop backend. Pick those up only if Gary asks.
-- **How the phone works today**: [[../../technical/core/remote-sessions]] (attention, push, size control, the handshake) and [[../../technical/core/frontend-architecture#MobileUI (`mobile.ts`)]]. The user guide is [[../../user/mobile-guide]].
+- **What to build and why**: [[../organisation-and-cleanup-roadmap#5. Mobile experience]], including Gary's decisions of 27 Nov. This file holds only execution state.
+- **Neighbouring plan, separate scope**: [[../remote-access-overhaul]] (device measurement, chat parity, QR sign-in). Only if Gary asks.
+- **How it works today**: [[../../technical/core/frontend-architecture#MobileUI (`mobile.ts`)]] (queue, strip, toolbar, phone-layout detection), [[../../technical/core/remote-sessions]] (attention, recent messages, replying without a tab, Tailscale Serve), [[../../user/mobile-guide]].
+- **Visual rules**: [[../../technical/design/visual-design-philosophy]]. Read it before styling: no cards with borders or stripes, accents on data not chrome, `[bracketed]` actions, MenuNav keys, actions anchored at the bottom in fixed-height rows.
 
 ## Where we are
 
-Built and in use on the phone (`frontend/src/ui/mobile.ts`, `frontend/src/ui/mobile/`): the session strip with workspace and attention marks, the composer and key strip, the command menu, search, recent files, the file viewer and the dashboard screen.
+All committed and pushed to `main`; installed through `8ed594cb` on 2 Dec (see Next actions 1).
 
-Committed, pushed and installed 28 Nov: pull request state on the phone; the quick-draw queue with answer buttons for Claude Code; attention that knows a question from a permission prompt through the `PermissionRequest` hook, pushing only once a dialog has been left for Claude Code's six seconds; answers sent without taking over the terminal's size. Design and evidence are in [[../../technical/core/remote-sessions#Attention]] and [[../../technical/core/frontend-architecture#MobileUI (`mobile.ts`)]].
-
-Evidence for the answer keys: a scratch Claude Code 2.1.332 session driven through a pty on 27 Nov (`--permission-mode default`, project-only logging hooks, its own folder; none of Gary's sessions). Checked in the `mobile-remote` demo at 390x844; not yet on a real phone or against the installed backend. The `PermissionRequest` hook is registered in `~/.claude/settings.json` by CADE's hook setup when the new backend starts, so it takes effect after the install.
+- **Queue as the phone's home** (`ui/mobile/quick-draw*.ts`): bars of waiting sessions at the top; the card in hand shows the recent conversation from the agent's transcript (paged, older on scroll up), then the ask, then answers and `[open]`/`[next]` at the bottom. Permission prompts, then questions, then finished turns. Strip count `[n]` opens it. Empty queue lists the other sessions.
+- **Answers** for Claude Code and Codex dialogs, read off the screen of a tab open on the phone; keys checked in scratch sessions (27 and 30 Nov). **Replies** to finished turns from the composer, sent with `reply-session` to any session, no tab needed.
+- **Backend**: attention kind via `PermissionRequest`; closing message from `last_assistant_message`; transcript location from every hook (`transcript_path`, Codex `thread_id`); `get-session-messages`; `reply-session`; `[phone] tailscale-serve` setting.
+- **Desktop guard** (`2d01aca3`): the desktop app never takes the phone layout, whatever its zoom or size. Gary hit this on 1 Dec: app zoom (Ctrl+=) shrank the CSS width to 411px.
+- **Phone reaches CADE** through a Cloudflare tunnel behind an Access login, origin Tailscale Serve. Hostnames stay out of this public repo; the private memory note on phone access has them.
+- Seen working by Gary on his phone 1 Dec (login and queue). Not yet seen by him: history on cards, replies, the bars-at-top layout.
 
 ## Checkout and evidence
 
-- `/home/gary/projects/cade`, branch `main`. The repository is public.
-- Untracked files that belong to other sessions; never stage them: `AGENTS.md`, `docs/plans/padarax-gm-crossrefs.md`.
+- `/home/gary/projects/cade`, branch `main`, head `8ed594cb`. The repository is public: no hostnames, tailnet names or session links in commits or docs.
+- Untracked files from other sessions; never stage: `AGENTS.md`, `docs/plans/padarax-gm-crossrefs.md`.
 
 ## Next actions
 
-1. **Installed 28 Nov (`06cb1d27`), not yet tried on the phone.** The backend upgraded in place and registered the `PermissionRequest` hook in `~/.claude/settings.json`. Claude Code sessions already running may keep the hooks they started with, so check with a new one. On the phone: the orange `[n]` on the strip opens the queue; a permission prompt in a Claude Code tab open on the phone shows its answers in the card at the bottom, and answering keeps the desktop terminal's width; a question (`AskUserQuestion`) is dealt after the permission prompt; no push for a dialog answered at the desk within six seconds. What else the install carries is in [[organisation-and-cleanup#Next actions (ordered)]] item 1. `[confirm]`
-2. **The reading view, built to sit beside the terminal.** Gary will choose the phone's default after seeing both side by side, so build it as a switchable view and show him; do not make either the default yet. It depends on each agent's transcript format (`backend/cc_session_resolver.py` for Claude Code). Neither agent promises to keep that format stable. `[safe]`
-3. **Remaining answer gaps**, in the roadmap's phase 5: sessions without a tab on the phone, multi-select and multi-question dialogs. A session running Codex can be listed as `claude-code` (seen 30 Nov: title "Action Required | …" with `agent=claude-code`), because the agent field is the launch default, not what runs; harmless for answers now both agents are answerable, but wrong anywhere the agent matters. `[safe]`
-4. **After each shipped item**: document it in `docs/technical/` and `docs/user/mobile-guide.md` in the same change, commit and push, and shrink the roadmap's phase 5. `[safe]`
+1. **Gary to try the 2 Dec install on the phone.** It should reload itself into the new build; if not, one pull-to-refresh. Watch for: history on question and finished cards, replying from a finished card, the bars at the top. Act on what he reports first. `[confirm]`
+2. **The terminal view is still crowded** (Gary, 1 Dec: "crowded and obtuse"): the session strip carries name, agent, dots, queue count and PR mark; the key strip has a dozen keys; the lime `send` button is loud. Declutter it in the same spirit as the queue, check in the demo, show him. `[safe]`
+3. **Finished turns never leave the queue** unless someone types into the session. Give a finished card a way to be marked seen without replying, and decide with Gary whether a seen turn leaves the queue or only the count. `[confirm]`
+4. **Answer gaps**: dialog answers need a tab open on the phone (the screen is the only source of the options; a backend screen model would lift this); multi-select and multi-question dialogs get no buttons; Claude Code sessions started before 28 Nov lack the `PermissionRequest` hook until restarted, so their questions show no options. `[safe]`
+5. **Agent field is the launch default**: with `auto-start-claude = false` Gary starts agents by hand, so a Codex session can be listed as `claude-code` (seen 30 Nov). Harmless for answers now; wrong anywhere the agent matters. `[safe]`
+6. **The reading view** (roadmap): the transcript reader now exists (`backend/terminal/transcript.py`), so the terminal's alternative view can reuse it. Build it switchable beside the terminal; Gary picks the default after seeing both. `[safe]`
+7. **After each shipped item**: docs in `docs/technical/` and `docs/user/mobile-guide.md` in the same change, commit and push, shrink the roadmap's phase 5. Install when Gary is waiting to try something; it reloads every window. `[safe]`
 
-Quick-draw on the desktop is out of scope until Gary raises it.
+## Verifying without a phone
 
-## Verifying on the phone without a phone
-
-- Visual check: run the Vite dev server with `?demo=mobile-remote` and scout-browse headless at 390x844. The recipe and its gotchas are in the memory note on the mobile headless check. Add demo events to `frontend/src/demo.ts` for new screens, for example a session in each attention state.
-- Never attach a test or headless client to one of Gary's live sessions: it can resize his PTY and garble the tab. For a check against a backend, start a throwaway one with its own home: `HOME=<scratch>/home .venv/bin/python -m backend.main serve --port <free> --host 127.0.0.1 --no-browser`.
-- The phone reaches the desktop backend over Tailscale Serve, at the machine's tailnet HTTPS address. Since 30 Nov the backend repoints Serve at its own port on every start (`[phone] tailscale-serve = true` in Gary's `behavior.toml`; [[../../technical/core/remote-sessions#Reaching the backend over Tailscale]]), so nobody runs `tailscale serve` by hand. If the phone cannot connect, check the backend log for "Tailscale Serve". The first HTTPS request after repointing takes about 25 seconds for the certificate.
+- Demo: Vite dev server (`npm --prefix frontend run dev -- --port <free> --strictPort`; 5175 may belong to another session) and `?demo=mobile-remote`, scout-browse headless at 411x764 (Gary's Pixel). The demo answers `get-session-messages` with sample conversations and adds a session 12 s in to show the "new" mark. Menu and queue rows have no snapshot refs; drive them with j/k and Enter.
+- Against a real backend: a throwaway one with its own home, `HOME=<scratch>/home .venv/bin/python -m backend.main serve --port <free> --host 127.0.0.1 --no-browser`, then open `/?project=<path>` to skip the picker. Never attach a test client to Gary's live sessions.
+- Agent behaviour (keys, hook payloads, transcript formats): drive a scratch `claude` or `codex` through a pty with pyte in a scratch folder, project-only logging hooks, `--permission-mode default` (Gary's default is auto mode, and `echo` is allow-listed). Codex with `-s read-only -a on-request`.
+- Phone-only symptoms on the desktop: a window that measures 768px or less (zoom included) used to switch layouts; the guard above ended that. A client reports its window size in `update-ready` diagnostics in `~/.cade/logs/cade.log`.
 
 ## Build and test
 
@@ -50,4 +56,4 @@ cd /home/gary/projects/cade && .venv/bin/python -m pytest backend/tests -q -p no
 cd /home/gary/projects/cade/frontend && npx tsc --noEmit -p . && npx vitest run
 ```
 
-Green on 28 Nov after the bottom dock: 990 frontend, 1,577 backend. Two backend tests have each failed once in a full run and pass alone: `test_session_scope.py::TestFallback::test_runs_as_a_plain_child_without_systemd` and `test_file_tools.py::TestReadFiles::test_offset_and_limit_apply_per_file`.
+Green on 2 Dec: 1,028 frontend, 1,616 backend. Two backend tests have each failed once in a full run and pass alone: `test_session_scope.py::TestFallback::test_runs_as_a_plain_child_without_systemd` and `test_file_tools.py::TestReadFiles::test_offset_and_limit_apply_per_file`.

@@ -1,7 +1,7 @@
 ---
 title: Organisation and Cleanup Roadmap
 created: 2026-11-25
-updated: 2026-11-27
+updated: 2026-12-02
 status: partially-shipped
 tags: [plan, roadmap, tabs, workspaces, github, mobile, cleanup]
 ---
@@ -68,17 +68,25 @@ answering it.
 
 **What it adds.**
 
-- **Quick-draw mode and one-tap answers.** Shipped 27-30 Nov 2026 for Claude
-  Code and Codex: the queue deals blocked sessions first, and a card answers
-  the dialog with its own options. See
+- **Quick-draw mode and one-tap answers.** Shipped 27 Nov to 2 Dec 2026 for
+  Claude Code and Codex: the queue is the phone's home, deals blocked
+  sessions first, shows each card's recent conversation from the agent's
+  transcript, answers a dialog with its own options and replies to a
+  finished turn without a tab. See
   [[../technical/core/frontend-architecture#MobileUI (`mobile.ts`)]] and
-  [[../technical/core/remote-sessions#Attention]]. Still open: answers for
-  sessions the phone has no tab for (no screen to read), and for
-  multi-select or multi-question dialogs.
+  [[../technical/core/remote-sessions#Recent messages]]. Still open:
+  dialog answers for sessions the phone has no tab for (no screen to read),
+  multi-select or multi-question dialogs, and a way to mark a finished turn
+  seen without replying.
+- **A calmer terminal view.** The queue was decluttered on 1 Dec; the
+  terminal behind it still carries a crowded strip, a dozen keys and a loud
+  send button (Gary, 1 Dec).
 - **A reading view in place of the terminal.** The agent's last message and
   recent tool calls as wrapped text and collapsed blocks, built from the
   agent's own session transcript rather than from terminal output. The raw
   terminal stays one tap away for anything the reading view does not cover.
+  The transcript reader it needs exists since 2 Dec
+  (`backend/terminal/transcript.py`, used by the queue's cards).
 - **Pull request state.** Shipped 27 Nov 2026: the session strip shows the
   active session's pull request mark and the command menu each session's in
   words. See [[../technical/core/frontend-architecture#MobileUI (`mobile.ts`)]].
@@ -101,8 +109,8 @@ answering it.
 
 **Integration points.** Attention state and push
 (`backend/terminal/attention.py`), agent hooks (`backend/hooks/`), the session
-strip and composer (`frontend/src/ui/mobile/`), transcript lookup
-(`backend/cc_session_resolver.py`). The remaining items in
+strip and composer (`frontend/src/ui/mobile/`), transcripts
+(`backend/terminal/transcript.py`). The remaining items in
 [[remote-access-overhaul]] (measurement on a device, chat parity, QR sign-in)
 stay in that plan.
 
