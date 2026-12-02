@@ -872,19 +872,15 @@
   overflow: hidden;
 }
 
-/* Bottom-aligned with margin-top: auto rather than justify-content, which
-   would push an overflowing stack out of reach above the top. */
+/* The other sessions' bars at the top, capped so a long queue cannot crowd
+   out the card in hand; past the cap they scroll. */
 .mobile-quick-draw .quick-draw-stack {
-  flex: 1;
-  min-height: 0;
+  flex: 0 1 auto;
+  max-height: 40%;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
   display: flex;
   flex-direction: column;
-}
-
-.mobile-quick-draw .quick-draw-stack > :first-child {
-  margin-top: auto;
 }
 
 .mobile-quick-draw .option.quick-draw-waiting {
@@ -922,8 +918,8 @@
 /* The card in hand: a rule in its kind's colour (the waiting dot's orange,
    the finished dot's cyan) marks it as the one being dealt with. */
 .mobile-quick-draw .quick-draw-current {
-  flex-shrink: 0;
-  max-height: 75%;
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   border-top: 2px solid var(--accent-orange);
@@ -935,13 +931,66 @@
 }
 
 .mobile-quick-draw .quick-draw-card {
+  flex: 1;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 12px 16px;
+  padding: 12px 16px 0;
+  min-height: 0;
+  font-family: var(--font-mono);
+}
+
+/* The conversation leading to the card's wait, latest at the bottom just
+   above what is asked; scrolling up loads earlier messages. */
+.mobile-quick-draw .quick-draw-scroll {
+  flex: 1;
   min-height: 0;
   overflow-y: auto;
-  font-family: var(--font-mono);
+  -webkit-overflow-scrolling: touch;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-bottom: 12px;
+}
+
+.mobile-quick-draw .quick-draw-earlier {
+  font-size: 11px;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+/* The agent's words read plainly; the user's own prompts step back, as the
+   design bible asks for conversation; tool calls are one muted line each. */
+.mobile-quick-draw .quick-draw-msg {
+  font-size: 13px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.mobile-quick-draw .quick-draw-msg[data-role="assistant"] {
+  color: var(--text-primary);
+}
+
+.mobile-quick-draw .quick-draw-msg[data-role="user"] {
+  color: var(--text-secondary);
+}
+
+.mobile-quick-draw .quick-draw-msg[data-role="user"]::before {
+  content: "› ";
+  color: var(--accent-green);
+}
+
+.mobile-quick-draw .quick-draw-msg[data-role="tool"] {
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mobile-quick-draw .quick-draw-msg[data-role="tool"]::before {
+  content: "· ";
 }
 
 .mobile-quick-draw .quick-draw-who {

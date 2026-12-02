@@ -62,7 +62,37 @@ export interface QuickDrawCallbacks {
   requestRefresh: () => void;
   /** The card in hand changed: the session a typed reply would go to, or null. */
   onReplyTarget?: (target: { id: string; name: string } | null) => void;
+  /**
+   * Ask for a page of a session's recent messages; the reply comes to
+   * `setMessages`. False when the request could not be sent.
+   */
+  requestMessages?: (id: string, before?: number) => boolean;
 }
+
+/** One message from an agent's transcript, as the backend sends it. */
+export interface HistoryMessage {
+  role: "user" | "assistant" | "tool";
+  text: string;
+}
+
+/** A page of a session's messages, as the backend sends it. */
+export interface MessagesPage {
+  sessionId: string;
+  messages: HistoryMessage[];
+  start: number;
+  total: number;
+}
+
+/** What the card has of a session's conversation, for one wait. */
+interface History {
+  key: string;
+  start: number;
+  messages: HistoryMessage[];
+  loading: boolean;
+}
+
+/** How near the top of the history a scroll asks for the earlier page. */
+const LOAD_EARLIER_PX = 40;
 
 /**
  * How often the sessions are asked for while the queue shows. Attention
@@ -115,6 +145,10 @@ export class QuickDrawScreen implements MobileScreen {
   private shownKey: string | null = null;
   private dealtAt = 0;
   private replyTo: { id: string; name: string } | null = null;
+  /** Each session's conversation as far as it has been loaded, by session id. */
+  private history = new Map<string, History>();
+  /** Where the card's history was scrolled to, so a redraw keeps the place. */
+  private historyScroll: { key: string; fromBottom: number } | null = null;
   /** A waiting card the user tapped to bring to the front. */
   private front: string | null = null;
   /** When each wait was first seen here, so a session joining the queue is marked. */
@@ -147,6 +181,10 @@ export class QuickDrawScreen implements MobileScreen {
   }
 
   render(): void {
+    const scroller = this.body.querySelector<HTMLElement>(".quick-draw-scroll");
+    if (scroller && this.shownKey) {
+      this.historyScroll = { key: this.shownKey, fromBottom: scroller.scrollHeight - scroller.scrollTop };
+    }
     const live = new Set(drawQueue(this.callbacks.getSessions()).map((c) => waitKey(c.session)));
     // Forget cards whose wait is over, so the sets cannot grow.
     for (const key of this.skipped) if (!live.has(key)) this.skipped.delete(key);
@@ -180,9 +218,9 @@ export class QuickDrawScreen implements MobileScreen {
     if (!sameCard) this.dealtAt = now;
     this.shownKey = key;
 
-    // The waiting sessions stack above the card in hand, the next one
-    // nearest it, so what is coming is in view and the card in hand, with
-    // everything to read and press, sits in one place at the bottom.
+    // The waiting sessions' bars sit at the top, the next one nearest the
+    // card in hand, which fills the rest: its conversation scrolls, and what
+    // to read and press stays together at the bottom.
     const stack = document.createElement("div");
     stack.className = "quick-draw-stack";
     this.body.appendChild(stack);
@@ -288,7 +326,11 @@ export class QuickDrawScreen implements MobileScreen {
     }
   }
 
-  /** The card in hand: what it wants, then its answers and [open] / [next], together. */
+  /**
+   * The card in hand: who and what kind of wait, then the conversation
+   * leading to it with what is asked last, then its answers and
+   * [open] / [next], together.
+   */
   private renderCard(session: QueueCardSession, kind: CardKind, now: number): void {
     const current = document.createElement("div");
     current.className = "quick-draw-current";
@@ -300,17 +342,31 @@ export class QuickDrawScreen implements MobileScreen {
     card.dataset["session"] = session.id;
     card.appendChild(this.headerLine(session, kind, now, null));
 
+    const scroll = document.createElement("div");
+    scroll.className = "quick-draw-scroll";
+    card.appendChild(scroll);
+    const history = this.historyFor(session);
+
     const lines = this.callbacks.getScreenLines(session.id);
     const options = this.answerOptions(session, kind, lines);
     // Codex says only that it is waiting; the command it wants to run is on
     // its screen, above the options.
     const command = options && lines ? promptCommand(lines) : null;
-    const said = command ? `$ ${command}` : session.message;
+    // A finished turn's closing message is the last one in its history.
+    const said = command
+      ? `$ ${command}`
+      : kind === "finished" && history.messages.length > 0
+        ? null
+        : session.message;
+    // The tool call being asked about is the history's last line; it is
+    // said once, as the ask.
+    const last = history.messages[history.messages.length - 1];
+    this.renderHistory(scroll, history, last?.role === "tool" && last.text === said);
     if (said) {
       const message = document.createElement("div");
       message.className = "quick-draw-message";
       message.textContent = said;
-      card.appendChild(message);
+      scroll.appendChild(message);
     }
 
     // With the answers listed, the message already says what is asked; the
@@ -320,9 +376,18 @@ export class QuickDrawScreen implements MobileScreen {
       const screen = document.createElement("pre");
       screen.className = "quick-draw-screen";
       screen.textContent = tail.join("\n");
-      card.appendChild(screen);
+      scroll.appendChild(screen);
     }
     current.appendChild(card);
+
+    // Same card: keep the reader's place. New card: show its latest.
+    const kept = this.historyScroll?.key === waitKey(session) ? this.historyScroll.fromBottom : null;
+    requestAnimationFrame(() => {
+      scroll.scrollTop = kept === null ? scroll.scrollHeight : scroll.scrollHeight - kept;
+    });
+    scroll.addEventListener("scroll", () => {
+      if (scroll.scrollTop < LOAD_EARLIER_PX) this.loadEarlier(session);
+    });
 
     const dock = document.createElement("div");
     dock.className = "options-list quick-draw-dock";
@@ -354,6 +419,52 @@ export class QuickDrawScreen implements MobileScreen {
       if (this.front === waitKey(session)) this.front = null;
       this.render();
     });
+  }
+
+  /** The history held for a session's current wait, asking for it when there is none. */
+  private historyFor(session: QueueCardSession): History {
+    const key = waitKey(session);
+    let h = this.history.get(session.id);
+    if (!h || h.key !== key) {
+      h = { key, start: 0, messages: [], loading: true };
+      // Held only once asked for: an unsent request is tried again on the
+      // next redraw rather than waited on.
+      if (this.callbacks.requestMessages?.(session.id)) this.history.set(session.id, h);
+    }
+    return h;
+  }
+
+  private loadEarlier(session: QueueCardSession): void {
+    const h = this.history.get(session.id);
+    if (!h || h.loading || h.start <= 0) return;
+    h.loading = this.callbacks.requestMessages?.(session.id, h.start) ?? false;
+  }
+
+  private renderHistory(scroll: HTMLElement, h: History, omitLast: boolean): void {
+    if (h.start > 0) {
+      const earlier = document.createElement("div");
+      earlier.className = "quick-draw-earlier";
+      earlier.textContent = h.loading ? "loading earlier…" : "scroll up for earlier";
+      scroll.appendChild(earlier);
+    }
+    for (const m of omitLast ? h.messages.slice(0, -1) : h.messages) {
+      const el = document.createElement("div");
+      el.className = "quick-draw-msg";
+      el.dataset["role"] = m.role;
+      el.textContent = m.text;
+      scroll.appendChild(el);
+    }
+  }
+
+  /** A page of a session's conversation arrived: an earlier page goes in front. */
+  setMessages(page: MessagesPage): void {
+    const h = this.history.get(page.sessionId);
+    if (!h) return;
+    const earlier = h.messages.length > 0 && page.start < h.start;
+    h.messages = earlier ? [...page.messages, ...h.messages] : page.messages;
+    h.start = page.start;
+    h.loading = false;
+    this.render();
   }
 
   /** The session a reply typed now would go to, or null when the card in hand takes none. */

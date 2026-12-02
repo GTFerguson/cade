@@ -254,6 +254,17 @@ export interface SessionListMessage extends BaseMessage {
   sessions: LiveSessionInfo[];
 }
 
+/** A page of a session's recent messages, read from its agent's transcript. */
+export interface SessionMessagesMessage extends BaseMessage {
+  type: "session-messages";
+  sessionId: string;
+  messages: { role: "user" | "assistant" | "tool"; text: string }[];
+  /** Index of the first message in this page; the page before ends here. */
+  start: number;
+  total: number;
+  attentionAt: number;
+}
+
 export type AttentionState = "input" | "idle" | "working" | null;
 
 /** What a waiting agent wants of the user; null when it did not say. */

@@ -282,6 +282,10 @@ export class MobileUI implements Component {
     this.ws.on("dashboard-config", flagDashboard);
     this.ws.on("dashboard-data", flagDashboard);
 
+    this.ws.on("session-messages", (message) => {
+      this.activeQueue?.setMessages(message);
+    });
+
     this.ws.on("session-list", (message) => {
       this.liveSessions = message.sessions;
       this.activeMenu?.refresh();
@@ -486,6 +490,7 @@ export class MobileUI implements Component {
         this.focusTerminal();
       },
       onAnswer: (id, key) => this.callbacks.answerSession(id, key),
+      requestMessages: (id, before) => this.callbacks.getActiveWs().requestSessionMessages(id, before),
       onReplyTarget: (target) => {
         this.toolbar?.setPlaceholder(target ? `reply to ${target.name}…` : DEFAULT_PLACEHOLDER);
         this.fitToolbar();

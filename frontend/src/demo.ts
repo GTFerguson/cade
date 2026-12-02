@@ -877,6 +877,40 @@ function injectMobileRemote(ws: WebSocketClient): void {
   };
   setTimeout(sessions, 600);
   setInterval(sessions, 4000);
+  // Recent messages for the queue's cards, answered as the backend would.
+  const talk: Record<string, { role: "user" | "assistant" | "tool"; text: string }[]> = {
+    "codex-demo": [
+      { role: "user", text: "make the quest log survive a crash" },
+      { role: "assistant", text: "The log only saved on quit. I'll write it on every room change instead." },
+      { role: "tool", text: "apply_patch" },
+      { role: "tool", text: "exec_command: npm test" },
+      {
+        role: "assistant",
+        text:
+          "The quest log now saves on every room change, so a crash no longer loses progress.\n\n" +
+          "Tests pass (212). I pushed feature/quest-log and opened #88. Want me to start on the map fog next?",
+      },
+    ],
+    "shell-demo": [
+      { role: "user", text: "schedule the nightly rebuild" },
+      { role: "assistant", text: "Two options: a systemd timer at 03:00, or a rebuild after each merge to main." },
+      { role: "tool", text: "Which should run the rebuild?" },
+    ],
+  };
+  ws.requestSessionMessages = (sessionId: string) => {
+    const messages =
+      talk[sessionId] ?? [
+        { role: "user" as const, text: "fix the flaky reconnect test" },
+        { role: "assistant" as const, text: "I'll start by reading the test to see what it waits on." },
+        { role: "tool" as const, text: "Read: backend/tests/test_websocket_integration.py" },
+        { role: "assistant" as const, text: "The close is asynchronous; I'll detach the handlers before closing." },
+        { role: "tool" as const, text: "Bash: npx vitest run ws-client" },
+      ];
+    setTimeout(() => ws.injectEvent("session-messages", {
+      type: "session-messages", sessionId, messages, start: 0, total: messages.length, attentionAt: 0,
+    }), 150);
+    return true;
+  };
   // File listing for the search screen, answered the same way.
   const files = () =>
     ws.injectEvent("file-list", {

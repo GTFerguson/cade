@@ -377,3 +377,86 @@ describe("the queue as the phone's home", () => {
     expect(screen.element.querySelector(".quick-draw-session")).toBeNull();
   });
 });
+
+describe("the conversation on the card in hand", () => {
+  function withHistory(sessions: QueueCardSession[], connected = true) {
+    const requestMessages = vi.fn(() => connected);
+    const screen = new QuickDrawScreen({
+      getSessions: () => sessions,
+      getScreenLines: () => null,
+      onGoTo: vi.fn(),
+      onAnswer: vi.fn(),
+      onBack: vi.fn(),
+      requestRefresh: vi.fn(),
+      requestMessages,
+    });
+    screen.render();
+    const texts = () =>
+      [...screen.element.querySelectorAll<HTMLElement>(".quick-draw-msg")].map((m) => [m.dataset["role"], m.textContent]);
+    return { screen, requestMessages, texts };
+  }
+  const finished: QueueCardSession = { id: "f", name: "padarax", attention: "idle", attentionAt: 3, message: "Pushed." };
+  const asking: QueueCardSession = {
+    id: "q", name: "nkrdn", attention: "input", attentionKind: "question", attentionAt: 4, message: "Red or blue?",
+  };
+
+  it("asks for the latest messages of the card dealt", () => {
+    const { requestMessages } = withHistory([finished]);
+    expect(requestMessages).toHaveBeenCalledWith("f");
+  });
+
+  it("shows the messages leading to the wait, the question still asked last", () => {
+    const { screen, texts } = withHistory([asking]);
+    screen.setMessages({
+      sessionId: "q", start: 0, total: 2,
+      messages: [{ role: "user", text: "pick a colour" }, { role: "assistant", text: "Which one suits the map?" }],
+    });
+    expect(texts()).toEqual([["user", "pick a colour"], ["assistant", "Which one suits the map?"]]);
+    const scroll = screen.element.querySelector(".quick-draw-scroll")!;
+    expect(scroll.lastElementChild!.textContent).toBe("Red or blue?");
+  });
+
+  it("says the tool call asked about once, as the ask", () => {
+    const { screen, texts } = withHistory([{ ...asking, message: "Bash: ls" }]);
+    screen.setMessages({
+      sessionId: "q", start: 0, total: 2,
+      messages: [{ role: "assistant", text: "Listing." }, { role: "tool", text: "Bash: ls" }],
+    });
+    expect(texts()).toEqual([["assistant", "Listing."]]);
+    expect(screen.element.querySelector(".quick-draw-message")!.textContent).toBe("Bash: ls");
+  });
+
+  it("does not repeat a finished turn's closing message under its history", () => {
+    const { screen } = withHistory([finished]);
+    expect(screen.element.querySelector(".quick-draw-message")!.textContent).toBe("Pushed.");
+    screen.setMessages({ sessionId: "f", start: 0, total: 1, messages: [{ role: "assistant", text: "Pushed." }] });
+    expect(screen.element.querySelector(".quick-draw-message")).toBeNull();
+  });
+
+  it("puts an earlier page in front, and asks for it only once", () => {
+    const { screen, requestMessages, texts } = withHistory([finished]);
+    screen.setMessages({ sessionId: "f", start: 20, total: 40, messages: [{ role: "assistant", text: "late" }] });
+    expect(screen.element.querySelector(".quick-draw-earlier")!.textContent).toBe("scroll up for earlier");
+    const scroll = screen.element.querySelector<HTMLElement>(".quick-draw-scroll")!;
+    scroll.dispatchEvent(new Event("scroll"));
+    scroll.dispatchEvent(new Event("scroll"));
+    expect(requestMessages).toHaveBeenLastCalledWith("f", 20);
+    expect(requestMessages).toHaveBeenCalledTimes(2);
+    screen.setMessages({ sessionId: "f", start: 0, total: 40, messages: [{ role: "user", text: "early" }] });
+    expect(texts()).toEqual([["user", "early"], ["assistant", "late"]]);
+  });
+
+  it("asks again on the next redraw when the request could not be sent", () => {
+    const { screen, requestMessages } = withHistory([finished], false);
+    screen.render();
+    expect(requestMessages).toHaveBeenCalledTimes(2);
+  });
+
+  it("asks again when the session starts a new wait", () => {
+    const sessions = [finished];
+    const { screen, requestMessages } = withHistory(sessions);
+    sessions[0] = { ...finished, attentionAt: 9 };
+    screen.render();
+    expect(requestMessages).toHaveBeenCalledTimes(2);
+  });
+});

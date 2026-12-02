@@ -1,7 +1,7 @@
 ---
 title: Mobile Guide
 created: 2026-02-02
-updated: 2026-12-01
+updated: 2026-12-02
 status: active
 tags: [user, mobile, guide]
 ---
@@ -73,7 +73,7 @@ The count in brackets on the session strip, for example **[3]**, is how many ses
 
 The phone opens on the queue. When nothing is waiting, it lists your other sessions (working or quiet); tap one to open it.
 
-The queue shows the sessions that want you as a stack of cards. The one to deal with is at the bottom, with what it wants, its answers and **[open]** / **[next]** all together under your thumb. The rest stack above it, the next one nearest, each showing its session, what it is waiting for and for how long; tap one to bring it to the front. A session that starts waiting while the queue is open joins the stack marked **new**. The order is: agents waiting for permission first, then agents with a question, then agents that have finished their turn, and within each the one that has waited longest. The menu entry says how many are waiting, for example "2 blocked · 1 finished".
+The queue shows the sessions waiting on you as bars across the top: the session, what it is waiting for and for how long. The one to deal with fills the rest of the screen: the recent conversation (your prompts marked `›`, the agent's replies, and a short line for each command it ran), then what it is asking, then its answers and **[open]** / **[next]** at the bottom. Scroll up for earlier messages. Tap a bar to bring that session to the front. A session that starts waiting while the queue is open joins the stack marked **new**. The order is: agents waiting for permission first, then agents with a question, then agents that have finished their turn, and within each the one that has waited longest. The menu entry says how many are waiting, for example "2 blocked · 1 finished".
 
 A card shows the session and its workspace, what it is waiting for and for how long, and what it wants (the command, or the question). The controls sit at the bottom of the screen and stay in the same place from one card to the next.
 
