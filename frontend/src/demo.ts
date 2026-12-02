@@ -911,6 +911,16 @@ function injectMobileRemote(ws: WebSocketClient): void {
     }), 150);
     return true;
   };
+  // A reply to a finished turn: the first does not get there, to show the
+  // card that says so; the retry is typed in.
+  let replies = 0;
+  ws.replySession = (sessionId: string) => {
+    const ok = replies++ > 0;
+    setTimeout(() => ws.injectEvent("reply-result", {
+      type: "reply-result", sessionId, ok, reason: ok ? null : "the session has ended",
+    }), 400);
+    return true;
+  };
   // File listing for the search screen, answered the same way.
   const files = () =>
     ws.injectEvent("file-list", {

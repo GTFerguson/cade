@@ -46,6 +46,7 @@ class MessageType:
     PTY_SIZE = "pty-size"  # The PTY's current size and owner: { type, sessionKey, cols, rows, controller: str | None }
     SESSION_LIST = "session-list"  # Live sessions on this backend: { type, sessions: list[dict] }
     SESSION_MESSAGES = "session-messages"  # { type, sessionId, messages: [{role, text}], start, total, attentionAt }
+    REPLY_RESULT = "reply-result"  # Whether a reply-session was typed in: { type, sessionId, ok: bool, reason: str | None }
     GROUP_CHANGED = "group-changed"  # The session moved tab group: { type, sessionId, group: str | None }
     SESSION_CONTEXT = "session-context"  # Working tree of the session's project: { type, sessionId, context: {branch,uncommitted,unpushed,handoff}|None }
     SESSION_PR = "session-pr"  # Pull request of the session's branch: { type, sessionId, pr: {number,title,url,draft,checks,review,conflicts}|None }

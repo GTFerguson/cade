@@ -37,6 +37,7 @@ import type {
   GroupChangedMessage,
   SessionListMessage,
   SessionMessagesMessage,
+  ReplyResultMessage,
   FileChangesMessage,
   FileChildrenMessage,
   FileContentMessage,
@@ -120,6 +121,7 @@ interface WebSocketEvents {
   pong: PongMessage;
   "session-list": SessionListMessage;
   "session-messages": SessionMessagesMessage;
+  "reply-result": ReplyResultMessage;
   "session-attention": SessionAttentionMessage;
   "session-pr": SessionPrMessage;
   "session-context": SessionContextMessage;
@@ -971,10 +973,13 @@ export class WebSocketClient extends BaseWSClient {
   /**
    * Submit a reply to any session's agent on this backend, whether or not
    * this device has a tab on it; the backend types it in as one paste and
-   * Enter, without taking over the terminal's size.
+   * Enter, without taking over the terminal's size, and answers with
+   * `reply-result`. False when not connected: nothing was sent.
    */
-  replySession(sessionId: string, text: string): void {
+  replySession(sessionId: string, text: string): boolean {
+    if (!this.isConnected()) return false;
     this.send({ type: MessageType.REPLY_SESSION, sessionId, text });
+    return true;
   }
 
   /**

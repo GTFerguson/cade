@@ -911,8 +911,21 @@
   color: var(--accent-green);
 }
 
-.mobile-quick-draw .quick-draw-mark[data-mark="skipped"] {
+.mobile-quick-draw .quick-draw-mark[data-mark="skipped"],
+.mobile-quick-draw .quick-draw-mark[data-mark="sending"] {
   color: var(--text-muted);
+}
+
+.mobile-quick-draw .quick-draw-mark[data-mark="not sent"] {
+  color: var(--accent-red);
+}
+
+.mobile-quick-draw .quick-draw-notice {
+  margin-top: 8px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--accent-red);
+  overflow-wrap: anywhere;
 }
 
 /* The card in hand: a rule in its kind's colour (the waiting dot's orange,

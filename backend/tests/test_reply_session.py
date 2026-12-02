@@ -94,13 +94,40 @@ class TestReplyMessage:
 
             target.pty.write.assert_awaited_once_with("\x1b[200~go ahead\x1b[201~\r")
             assert elsewhere.attention is None
+            handler._ws.send_json.assert_any_await(
+                {"type": MessageType.REPLY_RESULT, "sessionId": "elsewhere", "ok": True, "reason": None}
+            )
         finally:
             set_registry(previous)
 
     @pytest.mark.asyncio
-    async def test_an_unknown_session_is_ignored(self, temp_dir: Path):
+    async def test_an_unknown_session_is_refused_out_loud(self, temp_dir: Path):
         session = PTYSession(id="s", project_path=temp_dir)
         terminal = session.add_terminal(SessionKey.CLAUDE, make_pty())
         handler = attach_handler(session, temp_dir)
         await handler._handle_message({"type": MessageType.REPLY_SESSION, "sessionId": "nope", "text": "x"})
         terminal.pty.write.assert_not_awaited()
+        handler._ws.send_json.assert_any_await({
+            "type": MessageType.REPLY_RESULT, "sessionId": "nope", "ok": False,
+            "reason": "the session has ended",
+        })
+
+    @pytest.mark.asyncio
+    async def test_a_session_without_an_agent_terminal_is_refused_out_loud(self, temp_dir: Path):
+        previous = get_registry()
+        registry = SessionRegistry()
+        set_registry(registry)
+        try:
+            phone_tab = PTYSession(id="phone-tab", project_path=temp_dir)
+            phone_tab.add_terminal(SessionKey.CLAUDE, make_pty())
+            registry._sessions["bare"] = PTYSession(id="bare", project_path=temp_dir)
+            handler = attach_handler(phone_tab, temp_dir)
+
+            await handler._handle_message({"type": MessageType.REPLY_SESSION, "sessionId": "bare", "text": "x"})
+
+            handler._ws.send_json.assert_any_await({
+                "type": MessageType.REPLY_RESULT, "sessionId": "bare", "ok": False,
+                "reason": "the session has no running agent terminal",
+            })
+        finally:
+            set_registry(previous)

@@ -208,6 +208,12 @@ export class TouchToolbar implements Component {
     this.toolbar.classList.toggle("no-composer", !parts.composer);
   }
 
+  /** Put back text that could not be sent, unless something new was typed since. */
+  restoreComposer(text: string): void {
+    if (!this.composer || this.composer.value.trim() !== "") return;
+    this.setComposerValue(text, false);
+  }
+
   /** What the empty composer says it will send to. */
   setPlaceholder(text: string): void {
     if (this.composer) this.composer.placeholder = text;

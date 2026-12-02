@@ -52,6 +52,7 @@ export const MessageType = {
   PONG: "pong",
   PTY_SIZE: "pty-size",
   SESSION_LIST: "session-list",
+  REPLY_RESULT: "reply-result",
   SESSION_ATTENTION: "session-attention",
   SESSION_PR: "session-pr",
   SESSION_CONTEXT: "session-context",

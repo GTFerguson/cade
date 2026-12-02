@@ -349,6 +349,33 @@ describe("replying to a finished turn from the queue", () => {
     expect(screen.element.querySelector<HTMLElement>(".quick-draw-card")!.dataset["session"]).toBe("d");
   });
 
+  it("keeps the card while a reply is on its way", () => {
+    const { screen } = withTarget([finished, { ...done, attentionAt: 9 }], { f: ["x"] });
+    screen.replySending("f");
+    const card = screen.element.querySelector<HTMLElement>(".quick-draw-card")!;
+    expect(card.dataset["session"]).toBe("f");
+    expect(card.querySelector(".quick-draw-mark")!.textContent).toBe("sending");
+  });
+
+  it("keeps a card whose reply did not arrive and says why", () => {
+    const { screen } = withTarget([finished, { ...done, attentionAt: 9 }], { f: ["x"] });
+    screen.replySending("f");
+    screen.replyFailed("f", "the session has ended");
+    const card = screen.element.querySelector<HTMLElement>(".quick-draw-card")!;
+    expect(card.dataset["session"]).toBe("f");
+    expect(card.querySelector(".quick-draw-mark")!.textContent).toBe("not sent");
+    expect(card.querySelector(".quick-draw-notice")!.textContent).toContain("the session has ended");
+    expect(screen.replyTarget()).toEqual({ id: "f", name: "padarax" });
+  });
+
+  it("clears the not-sent mark once a retry arrives", () => {
+    const { screen } = withTarget([finished, { ...done, attentionAt: 9 }], { f: ["x"] });
+    screen.replyFailed("f", "no answer from CADE");
+    screen.replied("f");
+    expect(screen.element.querySelector(".quick-draw-notice")).toBeNull();
+    expect(screen.element.querySelector<HTMLElement>(".quick-draw-card")!.dataset["session"]).toBe("d");
+  });
+
   it("stops taking replies when it is closed", () => {
     const { screen, onReplyTarget } = withTarget([finished], { f: ["x"] });
     screen.onShow();

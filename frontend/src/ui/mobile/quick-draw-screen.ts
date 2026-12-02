@@ -145,6 +145,8 @@ export class QuickDrawScreen implements MobileScreen {
   private shownKey: string | null = null;
   private dealtAt = 0;
   private replyTo: { id: string; name: string } | null = null;
+  /** A reply on its way to a session, or one that did not get there and why. */
+  private replyState = new Map<string, { sending: true } | { sending: false; reason: string }>();
   /** Each session's conversation as far as it has been loaded, by session id. */
   private history = new Map<string, History>();
   /** Where the card's history was scrolled to, so a redraw keeps the place. */
@@ -340,7 +342,8 @@ export class QuickDrawScreen implements MobileScreen {
     card.className = "quick-draw-card";
     card.dataset["kind"] = kind;
     card.dataset["session"] = session.id;
-    card.appendChild(this.headerLine(session, kind, now, null));
+    const reply = this.replyState.get(session.id);
+    card.appendChild(this.headerLine(session, kind, now, reply ? (reply.sending ? "sending" : "not sent") : null));
 
     const scroll = document.createElement("div");
     scroll.className = "quick-draw-scroll";
@@ -377,6 +380,12 @@ export class QuickDrawScreen implements MobileScreen {
       screen.className = "quick-draw-screen";
       screen.textContent = tail.join("\n");
       scroll.appendChild(screen);
+    }
+    if (reply && !reply.sending) {
+      const notice = document.createElement("div");
+      notice.className = "quick-draw-notice";
+      notice.textContent = `Not sent: ${reply.reason}. Your reply is back in the box.`;
+      scroll.appendChild(notice);
     }
     current.appendChild(card);
 
@@ -472,9 +481,22 @@ export class QuickDrawScreen implements MobileScreen {
     return this.replyTo;
   }
 
-  /** A reply went to the card in hand: deal the next one. */
+  /** A reply to `id` is on its way; its card stays until the backend says it arrived. */
+  replySending(id: string): void {
+    this.replyState.set(id, { sending: true });
+    this.render();
+  }
+
+  /** A reply reached the card in hand: deal the next one. */
   replied(id: string): void {
+    this.replyState.delete(id);
     if (this.shownKey && this.shownKey.startsWith(`${id}@`)) this.answered.add(this.shownKey);
+    this.render();
+  }
+
+  /** A reply did not reach `id`: its card stays and says why. */
+  replyFailed(id: string, reason: string): void {
+    this.replyState.set(id, { sending: false, reason });
     this.render();
   }
 

@@ -47,6 +47,20 @@ def reply_input(text: str, bracketed: bool) -> str:
     return body + "\r"
 
 
+def reply_refusal(session, text: str) -> str | None:
+    """Why a reply to `session` cannot be typed in, or None when it can."""
+    from backend.protocol import SessionKey
+
+    if session is None:
+        return "the session has ended"
+    if not text.strip():
+        return "the reply is empty"
+    terminal = session.get_terminal(SessionKey.CLAUDE)
+    if terminal is None or terminal.exited:
+        return "the session has no running agent terminal"
+    return None
+
+
 async def reply_to_session(session, text: str) -> bool:
     """Type a reply into the session's agent terminal; False when there is none.
 
@@ -61,9 +75,9 @@ async def reply_to_session(session, text: str) -> bool:
         broadcast_attention,
     )
 
-    terminal = session.get_terminal(SessionKey.CLAUDE)
-    if terminal is None or terminal.exited or not text.strip():
+    if reply_refusal(session, text) is not None:
         return False
+    terminal = session.get_terminal(SessionKey.CLAUDE)
     await terminal.pty.write(reply_input(text, terminal.paste_watch.enabled))
     after = attention_after_keystroke(session.attention)
     if apply_attention(session, after, session.attention_message if after else None):

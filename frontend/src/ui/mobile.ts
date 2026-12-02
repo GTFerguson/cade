@@ -6,7 +6,7 @@
  * MobileScreen pushed onto the ScreenManager.
  */
 
-import type { Component, FileChangesMessage, LiveSessionInfo } from "../types";
+import type { Component, FileChangesMessage, LiveSessionInfo, ReplyResultMessage } from "../types";
 import { sessionsToAdopt } from "../tabs/tab-manager";
 import { openExternal } from "@core/platform/tauri-bridge";
 import { usesPhoneLayout } from "../platform/shell-kind";
@@ -41,6 +41,12 @@ const DEFAULT_PLACEHOLDER = "prompt…";
  * open as tabs; the rest are found by asking.
  */
 const QUEUE_COUNT_REFRESH_MS = 10_000;
+/**
+ * How long a queue reply waits for the backend to say it was typed in
+ * before the card calls it not sent. Long enough for a phone on a slow
+ * network; a reply that lands after it is typed in all the same.
+ */
+const REPLY_ANSWER_TIMEOUT_MS = 8_000;
 
 export interface MobileUICallbacks {
   sendInput: (data: string) => void;
@@ -440,11 +446,42 @@ export class MobileUI implements Component {
     const queue = this.activeQueue;
     const target = queue && this.screenManager.current() === queue ? queue.replyTarget() : null;
     if (queue && target) {
-      this.callbacks.getActiveWs().replySession(target.id, text);
-      queue.replied(target.id);
+      this.replyFromQueue(queue, target.id, text);
       return;
     }
     this.callbacks.sendComposed(text);
+  }
+
+  /**
+   * The card is dealt away only once the backend says the reply was typed
+   * in; otherwise it stays, says why, and the text goes back in the box.
+   * The answer is awaited on the socket the reply went out on.
+   */
+  private replyFromQueue(queue: QuickDrawScreen, sessionId: string, text: string): void {
+    const ws = this.callbacks.getActiveWs();
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const finish = (reason: string | null) => {
+      ws.off("reply-result", onResult);
+      if (timer !== null) clearTimeout(timer);
+      if (reason === null) {
+        queue.replied(sessionId);
+        return;
+      }
+      queue.replyFailed(sessionId, reason);
+      this.toolbar?.restoreComposer(text);
+      ws.sendDiagnostic("reply-not-sent", `session ${sessionId}: ${reason}`);
+    };
+    const onResult = (message: ReplyResultMessage) => {
+      if (message.sessionId !== sessionId) return;
+      finish(message.ok ? null : (message.reason ?? "refused"));
+    };
+    ws.on("reply-result", onResult);
+    if (!ws.replySession(sessionId, text)) {
+      finish("the phone is not connected to CADE; try again in a moment");
+      return;
+    }
+    queue.replySending(sessionId);
+    timer = setTimeout(() => finish("no answer from CADE"), REPLY_ANSWER_TIMEOUT_MS);
   }
 
   private requestSessions(): void {

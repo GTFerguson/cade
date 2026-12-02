@@ -1465,17 +1465,31 @@ class ConnectionHandler:
             await self._send_pty_size(session_key)
 
     async def _handle_reply_session(self, data: dict) -> None:
-        """A reply from the phone's queue to a session it may have no tab on."""
-        if self._kiosk_mode:
-            return
-        from backend.terminal.reply import reply_to_session
+        """A reply from the phone's queue to a session it may have no tab on.
+
+        Always answered, so the phone keeps the reply until it knows it was
+        typed in rather than dropping the card on a reply that went nowhere.
+        """
+        from backend.terminal.reply import reply_refusal, reply_to_session
         from backend.terminal.sessions import get_registry
 
-        session = get_registry().get(data.get("sessionId") or "")
+        session_id = data.get("sessionId") or ""
         text = data.get("text")
-        if session is None or not isinstance(text, str):
-            return
-        await reply_to_session(session, text)
+        if not isinstance(text, str):
+            text = ""
+        session = get_registry().get(session_id)
+        reason = "this view is read-only" if self._kiosk_mode else reply_refusal(session, text)
+        if reason is None and not await reply_to_session(session, text):
+            reason = "the session has no running agent terminal"
+        logger.info(
+            "Reply to session %s (%d chars): %s", session_id, len(text), reason or "typed in"
+        )
+        await self._send({
+            "type": MessageType.REPLY_RESULT,
+            "sessionId": session_id,
+            "ok": reason is None,
+            "reason": reason,
+        })
 
     async def _handle_get_session_messages(self, data: dict) -> None:
         """A page of a session's recent messages, for the phone's queue."""

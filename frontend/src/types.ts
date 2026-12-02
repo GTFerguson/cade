@@ -265,6 +265,14 @@ export interface SessionMessagesMessage extends BaseMessage {
   attentionAt: number;
 }
 
+/** Whether a `reply-session` was typed into the session's agent, and why not. */
+export interface ReplyResultMessage extends BaseMessage {
+  type: "reply-result";
+  sessionId: string;
+  ok: boolean;
+  reason: string | null;
+}
+
 export type AttentionState = "input" | "idle" | "working" | null;
 
 /** What a waiting agent wants of the user; null when it did not say. */
