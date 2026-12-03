@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { TouchToolbar } from "../touch-toolbar";
 import { ARRIVAL_MARK_MS, CARD_SETTLE_MS, QuickDrawScreen, type QueueCardSession } from "./quick-draw-screen";
 
 beforeEach(() => vi.useFakeTimers());
@@ -374,6 +375,49 @@ describe("replying to a finished turn from the queue", () => {
     screen.replied("f");
     expect(screen.element.querySelector(".quick-draw-notice")).toBeNull();
     expect(screen.element.querySelector<HTMLElement>(".quick-draw-card")!.dataset["session"]).toBe("d");
+  });
+
+  it("lets the composer own Enter and navigation keys without opening the session", () => {
+    const { screen, onGoTo, card } = setup([done, { ...done, id: "next", attentionAt: 9 }]);
+    const host = document.createElement("div");
+    host.id = "touch-toolbar";
+    document.body.append(host, screen.element);
+    const sent = vi.fn((text: string) => {
+      const target = screen.replyTarget()!;
+      expect(target.id).toBe("d");
+      expect(text).toBe("hello, keep working");
+      screen.replied(target.id);
+    });
+    const toolbar = new TouchToolbar({
+      sendInput: vi.fn(), sendComposed: sent, onCmd: vi.fn(), onFontStep: vi.fn(), onRepaint: vi.fn(),
+    });
+    toolbar.initialize();
+    screen.onShow();
+    try {
+      // Pick Open using queue navigation, then focus the reply field.
+      for (let i = 0; i < 3 && !screen.element.querySelector(".quick-draw-go.selected"); i++) {
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+      }
+      expect(screen.element.querySelector(".quick-draw-go.selected")).not.toBeNull();
+      const input = host.querySelector("textarea")!;
+      input.focus();
+      input.value = "hello, keep working";
+      for (const key of ["h", "l", " ", "j", "k", "Backspace"]) {
+        const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+        input.dispatchEvent(event);
+        expect(event.defaultPrevented).toBe(false);
+      }
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      expect(sent).toHaveBeenCalledOnce();
+      expect(onGoTo).not.toHaveBeenCalled();
+      expect(card()!.dataset["session"]).toBe("next");
+      expect(screen.element.isConnected).toBe(true);
+    } finally {
+      screen.onHide();
+      toolbar.dispose();
+      screen.element.remove();
+      host.remove();
+    }
   });
 
   it("stops taking replies when it is closed", () => {

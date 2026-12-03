@@ -552,6 +552,8 @@ export class QuickDrawScreen implements MobileScreen {
     this.callbacks.requestRefresh();
     this.refreshTimer = setInterval(() => this.callbacks.requestRefresh(), QUEUE_REFRESH_MS);
     this.boundKeyHandler = (e: KeyboardEvent) => {
+      // The composer must receive Enter and normal editing keys before queue navigation.
+      if (e.target instanceof HTMLElement && e.target.closest("textarea, input, [contenteditable]")) return;
       if (this.nav.handleKeyDown(e)) {
         e.preventDefault();
         e.stopPropagation();
