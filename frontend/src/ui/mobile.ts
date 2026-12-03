@@ -491,9 +491,12 @@ export class MobileUI implements Component {
    */
   private sendComposed(text: string): void {
     const queue = this.activeQueue;
-    const target = queue && this.screenManager.current() === queue ? queue.replyTarget() : null;
-    if (queue && target) {
-      this.replyFromQueue(queue, target.id, text);
+    if (queue && this.screenManager.current() === queue) {
+      // Typed on the queue, text is only ever a reply to the card in hand:
+      // never typed into whichever session the phone has open behind it.
+      const target = queue.replyTarget();
+      if (target) this.replyFromQueue(queue, target.id, text);
+      else this.toolbar?.restoreComposer(text);
       return;
     }
     this.callbacks.sendComposed(text);

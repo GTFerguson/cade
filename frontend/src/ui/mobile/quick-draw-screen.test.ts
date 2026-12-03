@@ -246,6 +246,22 @@ describe("the stack of waiting sessions", () => {
     expect(mark.textContent).toBe("skipped");
   });
 
+  it("keeps the card in hand when a more urgent session arrives, stacking the newcomer", () => {
+    const { screen, card, set } = setup([done]);
+    expect(screen.replyTarget()).toEqual({ id: "d", name: "nkrdn" });
+    set([done, perm]);
+    expect(card()!.dataset["session"]).toBe("d");
+    expect(screen.replyTarget()).toEqual({ id: "d", name: "nkrdn" });
+    expect(waiting(screen)).toEqual(["p"]);
+  });
+
+  it("deals the most urgent next once the card in hand stops waiting", () => {
+    const { card, set } = setup([done]);
+    set([done, ask, perm]);
+    set([ask, perm]);
+    expect(card()!.dataset["session"]).toBe("p");
+  });
+
   it("brings a waiting session to the front when tapped", () => {
     const { screen, card } = setup([perm, ask, done]);
     screen.element.querySelector<HTMLElement>('.quick-draw-waiting[data-session="d"]')!.click();

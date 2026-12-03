@@ -204,8 +204,12 @@ export class QuickDrawScreen implements MobileScreen {
     }
 
     const dealt = queue.filter((c) => !this.skipped.has(waitKey(c.session)));
+    // The card in hand stays until it is dealt with or stops waiting: a more
+    // urgent session arriving joins the bars instead of swapping the card
+    // under a reply being typed to it. A bar the user tapped comes first.
     const fronted = dealt.findIndex((c) => waitKey(c.session) === this.front);
-    if (fronted > 0) dealt.unshift(...dealt.splice(fronted, 1));
+    const held = fronted >= 0 ? fronted : dealt.findIndex((c) => waitKey(c.session) === this.shownKey);
+    if (held > 0) dealt.unshift(...dealt.splice(held, 1));
     const skipped = queue.filter((c) => this.skipped.has(waitKey(c.session)));
 
     const top = dealt[0];
