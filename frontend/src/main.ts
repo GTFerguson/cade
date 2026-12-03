@@ -654,6 +654,7 @@ class App {
   }
 
   private async initializeTabContext(tab: TabState): Promise<void> {
+    this.mobileUI?.listenTo(tab.ws);
     if (tab.context != null || this.tabContentContainer == null) {
       return;
     }
@@ -1646,6 +1647,7 @@ class App {
         this.tabManager.getActiveTab()?.context?.hasDashboard() ?? false,
     });
     this.mobileUI.initialize();
+    for (const t of this.tabManager.getTabs()) this.mobileUI.listenTo(t.ws);
 
     if (import.meta.env.DEV) {
       import("./demo").then(({ activateDemoMode }) => activateDemoMode(tab.ws));

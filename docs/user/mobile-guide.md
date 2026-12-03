@@ -37,7 +37,7 @@ Several devices can be attached at once. Everyone sees the same output. The devi
 
 **Composer.** Type in the field above the key strip and press Enter or **send**. The text is pasted into the terminal as one block and submitted, so multi-line prompts work. ↑ and ↓ in an empty composer recall earlier prompts.
 
-**Raw keys.** Tap the terminal itself to type straight into it, for vim or a shell.
+**Tapping the terminal** opens the composer; the keyboard never types straight into the terminal on a phone. Typed there, text went into the agent's own input line behind the keyboard, and Android keyboards repeated whole words into it. Use the key strip below for single keys.
 
 **Key strip** (scrolls sideways):
 

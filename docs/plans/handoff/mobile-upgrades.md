@@ -18,32 +18,32 @@ Gary's direction (2 Dec): keep cleaning up and optimising the phone. The phone i
 
 ## Where we are
 
-All committed and pushed to `main`; installed through `b83ba5c2` on 2 Dec.
+All committed and pushed to `main`; installed through the socket and keyboard fixes below (3 Dec).
 
 - **Queue as the phone's home** (`ui/mobile/quick-draw*.ts`): bars of waiting sessions at the top; the card in hand shows the recent conversation from the agent's transcript (paged, older on scroll up), then the ask, then answers and `[open]`/`[next]` at the bottom. Permission prompts, then questions, then finished turns. Strip count `[n]` opens it. Empty queue lists the other sessions.
 - **Answers** for Claude Code and Codex dialogs, read off the screen of a tab open on the phone; keys checked in scratch sessions (27 and 30 Nov). **Replies** to finished turns from the composer, sent with `reply-session` to any session, no tab needed.
 - **Backend**: attention kind via `PermissionRequest`; closing message from `last_assistant_message`; transcript location from every hook (`transcript_path`, Codex `thread_id`); `get-session-messages`; `reply-session`; `[phone] tailscale-serve` setting.
 - **Phone lands on the queue** (2 Dec, after Gary: "I have to enter a session just to tap the top so i can get into the queue"): startup reopens the phone's still-running tabs or attaches the queue's first session instead of showing the ATTACH menu; the splash goes on connect. Also fixed: a resumed phone (including the reload after an upgrade) never started `MobileUI` and showed a bare terminal. See [[../../technical/core/frontend-architecture#Landing]].
 - **Replies confirmed** (`b83ba5c2`, after Gary on 2 Dec: "messages sent via the queue dont seem to reach the session"): the backend answers every `reply-session` with `reply-result` and logs it (`Reply to session … : typed in` or the reason in `~/.cade/logs/cade.log`); the card stays "sending" until then, else "not sent" with the reason and the text back in the box. The old path dropped replies silently when the socket was reconnecting. Paste+Enter submits in real Claude Code and Codex (pty check, 2 Dec). Whether his failed replies were that drop or something else is not yet known: the log will say on the next one.
+- **Every tab's socket, and no keyboard on the terminal** (3 Dec, after Gary found typing going into the session's own input line behind the keyboard): `MobileUI.listenTo` handles every tab's socket, so answers to requests sent on the active tab arrive; in the phone layout xterm's textarea is blurred and a tap on the terminal focuses the composer. Raw typing into the terminal is gone on the phone. Both checked in a browser with two tabs on a scratch backend. See [[../../technical/core/frontend-architecture#MobileUI (`mobile.ts`)]].
 - **Desktop guard** (`2d01aca3`): the desktop app never takes the phone layout, whatever its zoom or size. Gary hit this on 1 Dec: app zoom (Ctrl+=) shrank the CSS width to 411px.
 - **Phone reaches CADE** through a Cloudflare tunnel behind an Access login, origin Tailscale Serve. Hostnames stay out of this public repo; the private memory note on phone access has them.
 - Seen working by Gary on his phone 1 Dec (login and queue). Not yet seen by him: history on cards, replies, the bars-at-top layout.
 
 ## Checkout and evidence
 
-- `/home/gary/projects/cade`, branch `main`, head `8ed594cb`. The repository is public: no hostnames, tailnet names or session links in commits or docs.
+- `/home/gary/projects/cade`, branch `main`. The repository is public: no hostnames, tailnet names or session links in commits or docs.
 - Untracked files from other sessions; never stage: `AGENTS.md`, `docs/plans/padarax-gm-crossrefs.md`.
 
 ## Next actions
 
-1. **Gary tries the phone.** The landing fix and reply confirmation are installed (17:42, 2 Dec). On his next reply, read `Reply to session` in `~/.cade/logs/cade.log` to see whether it was typed in. Watch for: opening straight onto the queue, history on question and finished cards, replying from a finished card, the bars at the top. Act on what he reports first. `[confirm]`
+1. **Gary tries the phone.** Landing, reply confirmation, every-socket listening and the terminal keyboard guard are installed. Ask whether he misses raw typing into the terminal (vim, a plain shell); if so, add an explicit toggle rather than restoring tap-to-type. On his next reply, read `Reply to session` in `~/.cade/logs/cade.log` to see whether it was typed in. Watch for: opening straight onto the queue, history on question and finished cards, replying from a finished card, the bars at the top. Act on what he reports first. `[confirm]`
 2. **The terminal view is still crowded** (Gary, 1 Dec: "crowded and obtuse"): the session strip carries name, agent, dots, queue count and PR mark; the key strip has a dozen keys; the lime `send` button is loud. Declutter it in the same spirit as the queue, check in the demo, show him. `[safe]`
 3. **Finished turns never leave the queue** unless someone types into the session. Give a finished card a way to be marked seen without replying, and decide with Gary whether a seen turn leaves the queue or only the count. `[confirm]`
 4. **Answer gaps**: dialog answers need a tab open on the phone (the screen is the only source of the options; a backend screen model would lift this); multi-select and multi-question dialogs get no buttons; Claude Code sessions started before 28 Nov lack the `PermissionRequest` hook until restarted, so their questions show no options. `[safe]`
-5. **MobileUI listens on its first tab's socket only**: `session-list` and `session-messages` handlers are registered on the `ws` it was built with (`ui/mobile.ts` `setupWebSocketListeners`), while requests go out on `getActiveWs()`. Answers to requests sent on another tab's socket never reach the queue, and closing the first tab stops queue updates. Route them through every tab's socket or a shared client. `[safe]`
-6. **Agent field is the launch default**: with `auto-start-claude = false` Gary starts agents by hand, so a Codex session can be listed as `claude-code` (seen 30 Nov). Harmless for answers now; wrong anywhere the agent matters. `[safe]`
-7. **The reading view** (roadmap): the transcript reader now exists (`backend/terminal/transcript.py`), so the terminal's alternative view can reuse it. Build it switchable beside the terminal; Gary picks the default after seeing both. `[safe]`
-8. **After each shipped item**: docs in `docs/technical/` and `docs/user/mobile-guide.md` in the same change, commit and push, shrink the roadmap's phase 5. Install when Gary is waiting to try something; it reloads every window. `[safe]`
+5. **Agent field is the launch default**: with `auto-start-claude = false` Gary starts agents by hand, so a Codex session can be listed as `claude-code` (seen 30 Nov). Harmless for answers now; wrong anywhere the agent matters. `[safe]`
+6. **The reading view** (roadmap): the transcript reader now exists (`backend/terminal/transcript.py`), so the terminal's alternative view can reuse it. Build it switchable beside the terminal; Gary picks the default after seeing both. `[safe]`
+7. **After each shipped item**: docs in `docs/technical/` and `docs/user/mobile-guide.md` in the same change, commit and push, shrink the roadmap's phase 5. Install when Gary is waiting to try something; it reloads every window. `[safe]`
 
 ## Verifying without a phone
 

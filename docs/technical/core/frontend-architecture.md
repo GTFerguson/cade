@@ -300,6 +300,10 @@ A right-pane mode (alongside markdown/neovim/agents/dashboard/memory-symbol in `
 
 Orchestrates mobile-specific UI. Lazy-initialized per tab on the first WebSocket connection.
 
+**Sockets.** `listenTo(ws)` registers its handlers on a tab's socket once; `main.ts` calls it for every tab, existing and new. The phone sends its requests (file list, file content, diffs, session list, conversation pages, replies) on the active tab's socket via `getActiveWs()`, and each answer returns on the socket that carried the request. Until 3 December 2026 the handlers sat only on the socket of the tab `MobileUI` was built with, so after switching tabs, file search, the viewer and the queue's history got no answers, and closing that tab stopped the queue updating. Events about a tab's own project (`file-changes`, `file-content`, dashboard flags, `connected`) count only from the active tab's socket; `session-list` and `session-messages` are about the whole backend and count from any.
+
+**Keyboard.** In the phone layout the terminal never takes the keyboard (`keepKeyboardOffTerminal`): focus landing on xterm's `.xterm-helper-textarea` is blurred, and a tap on the terminal focuses the composer. Typed straight into xterm, text went into the agent's input line behind the keyboard, and Android keyboards' composition re-sent whole words, which xterm passed on as repeated text.
+
 **Screen stack model:**
 
 Mobile navigation is a stack of full-pane screens managed by `ScreenManager` (`ui/mobile/screen-manager.ts`). The terminal is the implicit base layer — never pushed. Each screen implements the `MobileScreen` interface (`element`, `onShow()`, `onHide()`, `dispose()`); `push()` shows a screen and hides the one beneath it, `pop()` / `popToRoot()` reverse it. Crossing the breakpoint back to desktop empties the stack.

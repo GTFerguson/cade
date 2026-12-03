@@ -118,7 +118,8 @@ export class MobileUI implements Component {
   }
 
   initialize(): void {
-    this.setupWebSocketListeners();
+    this.listenTo(this.ws);
+    this.keepKeyboardOffTerminal();
     // The viewer reads at the same size as the terminal.
     const applyViewerFont = (px: number) =>
       document.documentElement.style.setProperty("--mobile-code-font-size", `${px}px`);
@@ -237,13 +238,57 @@ export class MobileUI implements Component {
     this.callbacks.onSwitchTab(target.id);
   }
 
-  private setupWebSocketListeners(): void {
-    this.ws.on("connected", (message) => {
+  /** Sockets whose events this layer already handles. */
+  private sockets = new WeakSet<WebSocketClient>();
+
+  /**
+   * Handle a tab's socket. Every tab's socket is listened to, because the
+   * phone sends its requests (files, diffs, session lists, conversation
+   * pages) on the active tab's socket and the answer comes back on that
+   * one. Events about a tab's own project count only while it is the
+   * active tab; the queue's data is about the whole backend and counts
+   * from any.
+   */
+  listenTo(ws: WebSocketClient): void {
+    if (this.sockets.has(ws)) return;
+    this.sockets.add(ws);
+    this.setupWebSocketListeners(ws);
+  }
+
+  /**
+   * On a phone the terminal never takes the keyboard: typed straight into
+   * it, text lands in the agent's own input line behind the keyboard, and
+   * Android keyboards repeat whole words into it. A tap on the terminal
+   * opens the composer instead; drags still scroll.
+   */
+  private keepKeyboardOffTerminal(): void {
+    const isTerminalInput = (el: EventTarget | null) =>
+      el instanceof HTMLElement && el.classList.contains("xterm-helper-textarea");
+    document.addEventListener(
+      "focusin",
+      (e) => {
+        if (MobileUI.isMobile() && isTerminalInput(e.target)) (e.target as HTMLElement).blur();
+      },
+      true,
+    );
+    document.addEventListener("click", (e) => {
+      if (!MobileUI.isMobile() || !(e.target instanceof Element)) return;
+      if (!e.target.closest("#tab-content .xterm")) return;
+      if (this.activeQueue && this.screenManager.current() === this.activeQueue) return;
+      this.toolbar?.focusComposer();
+    });
+  }
+
+  private setupWebSocketListeners(ws: WebSocketClient): void {
+    const isActive = () => this.callbacks.getActiveWs() === ws;
+    ws.on("connected", (message) => {
+      if (!isActive()) return;
       this.agentLabel = message.cliAgent?.displayName ?? message.cliAgent?.id ?? null;
       this.refresh();
     });
 
-    this.ws.on("file-changes", (message: FileChangesMessage) => {
+    ws.on("file-changes", (message: FileChangesMessage) => {
+      if (!isActive()) return;
       const at = Date.now();
       let lastMarkdown: string | null = null;
       for (const { path, event } of message.changes) {
@@ -255,16 +300,18 @@ export class MobileUI implements Component {
       }
     });
 
-    this.ws.on("file-list", (message) => {
+    ws.on("file-list", (message) => {
+      if (!isActive()) return;
       this.activeSearch?.setFiles(message.files, message.truncated);
     });
 
-    this.ws.on("file-diff", (message) => {
+    ws.on("file-diff", (message) => {
+      if (!isActive()) return;
       this.activeViewer?.showDiff(message.path, message.diff, message.untracked, message.error);
     });
 
-    this.ws.on("file-content", (message) => {
-      if (!MobileUI.isMobile()) return;
+    ws.on("file-content", (message) => {
+      if (!MobileUI.isMobile() || !isActive()) return;
 
       this.currentPath = message.path;
 
@@ -283,16 +330,16 @@ export class MobileUI implements Component {
     // button so the user can open it from the command menu. The dot is
     // cleared when the command menu opens (clearUpdateIndicator).
     const flagDashboard = () => {
-      if (MobileUI.isMobile()) this.toolbar?.showCmdIndicator();
+      if (MobileUI.isMobile() && isActive()) this.toolbar?.showCmdIndicator();
     };
-    this.ws.on("dashboard-config", flagDashboard);
-    this.ws.on("dashboard-data", flagDashboard);
+    ws.on("dashboard-config", flagDashboard);
+    ws.on("dashboard-data", flagDashboard);
 
-    this.ws.on("session-messages", (message) => {
+    ws.on("session-messages", (message) => {
       this.activeQueue?.setMessages(message);
     });
 
-    this.ws.on("session-list", (message) => {
+    ws.on("session-list", (message) => {
       this.liveSessions = message.sessions;
       this.activeMenu?.refresh();
       this.activeQueue?.render();
