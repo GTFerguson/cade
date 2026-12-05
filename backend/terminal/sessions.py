@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING
 from backend.protocol import SessionKey
 from backend.terminal.attention import AgentTitleWatch
 from backend.terminal.reply import BracketedPasteWatch
+from backend.terminal.screen import ScreenModel
 from backend.terminal.pty import PTYManager
 from backend.models import TerminalSize
 
@@ -127,6 +128,8 @@ class TerminalState:
     # Whether the program wants pastes bracketed, for replies sent from a
     # device with no tab on the session (backend/terminal/reply.py).
     paste_watch: BracketedPasteWatch = field(default_factory=BracketedPasteWatch, repr=False)
+    # The screen as the agent draws it, for devices with no tab on the session.
+    screen: ScreenModel = field(default_factory=ScreenModel, repr=False)
 
     @property
     def first_seq(self) -> int:

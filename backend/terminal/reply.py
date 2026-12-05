@@ -4,6 +4,7 @@ The phone's queue shows an agent's finished turn and lets the user answer
 it without opening the session. The phone has no terminal for most
 sessions, so the backend types the reply into the agent terminal itself:
 the text as one paste, then Enter, without taking over the terminal's size.
+A waiting agent's dialog is answered the same way, by the option's key.
 """
 
 from __future__ import annotations
@@ -83,3 +84,65 @@ async def reply_to_session(session, text: str) -> bool:
     if apply_attention(session, after, session.attention_message if after else None):
         await broadcast_attention(session)
     return True
+
+
+# A dialog's option line, "❯ 1. Yes" or "  2. No", and the footer under the
+# options; the phone's parser (frontend quick-draw.ts) reads the same shapes.
+_OPTION_LINE = re.compile(r"^\s*(?:[❯›>]\s*)?(\d+)\.\s+(.+?)\s*$")
+_DIALOG_FOOTER = re.compile(r"esc to cancel", re.IGNORECASE)
+
+
+def dialog_offers(lines: list[str], key: str, label: str) -> bool:
+    """Whether the dialog at the bottom of a screen offers `label` under `key`.
+
+    The phone picks an option from a screen it saw seconds ago; by the time
+    the answer arrives the agent may show another dialog, where the same key
+    means something else.
+    """
+    footer = next(
+        (i for i in range(len(lines) - 1, -1, -1) if _DIALOG_FOOTER.search(lines[i])), -1
+    )
+    start = next(
+        (
+            i
+            for i in range(footer - 1, -1, -1)
+            if (m := _OPTION_LINE.match(lines[i])) and m.group(1) == "1"
+        ),
+        -1,
+    )
+    if start < 0:
+        return False
+    return any(
+        (m := _OPTION_LINE.match(line)) and m.group(1) == key and m.group(2) == label.strip()
+        for line in lines[start:footer]
+    )
+
+
+async def answer_session(session, key: str, label: str) -> str | None:
+    """Pick an option of the dialog an agent waits on, by its key.
+
+    Returns why it was not typed in, or None once it was. A bare digit picks
+    and confirms an option in Claude Code and Codex. Like a reply, the
+    answer clears the session's attention.
+    """
+    from backend.protocol import SessionKey
+    from backend.terminal.attention import (
+        apply_attention,
+        attention_after_keystroke,
+        broadcast_attention,
+    )
+
+    if session is None:
+        return "the session has ended"
+    if not re.fullmatch(r"[1-9]", key):
+        return "that is not one of the dialog's options"
+    terminal = session.get_terminal(SessionKey.CLAUDE)
+    if terminal is None or terminal.exited:
+        return "the session has no running agent terminal"
+    if not dialog_offers(await terminal.screen.lines(terminal), key, label):
+        return "the prompt on the session has changed"
+    await terminal.pty.write(key)
+    after = attention_after_keystroke(session.attention)
+    if apply_attention(session, after, session.attention_message if after else None):
+        await broadcast_attention(session)
+    return None

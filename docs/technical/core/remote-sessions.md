@@ -154,6 +154,16 @@ Every `reply-session` is answered with `reply-result` (`{ sessionId, ok, reason 
 
 Paste and Enter in one write submits in both agents: checked by driving a real Claude Code 2.1.334 and Codex 0.173.0 through a pty on 2 December 2026.
 
+## Answering a dialog without a tab
+
+A waiting agent's dialog options exist only on its screen, and a phone has a terminal only for the sessions it has open. So the backend renders each agent terminal's screen itself: `ScreenModel` (`backend/terminal/screen.py`, one per `TerminalState`) feeds the terminal's output buffer, the same bytes a tab replays when it attaches, through the `pyte` terminal emulator at the terminal's size. It renders only when a screen is asked for, so sessions nobody looks at cost nothing. After the first render it feeds only output newer than the last one. It starts again from the whole buffer when the terminal's size changes, since output drawn for another size lays out differently, or when output it had not fed was dropped from the buffer. A full 512 KB buffer takes the emulator about half a second, so the feed runs in a thread, with the new output collected on the event loop where the buffer is written.
+
+`list-sessions` with `screens: true` adds `screen` (rows of text, trailing blank rows dropped) to each listed session whose attention is `input`; the phone asks for every listing this way. A plain listing carries no screens, so the desktop's listings do not pay for rendering.
+
+`answer-session` (`{ sessionId, key, label }`) picks an option: the backend renders the screen afresh and types `key` only if `dialog_offers` finds the dialog at the bottom (the options between the last "1." line and the "esc to cancel" footer) still offering `label` under that key. The phone picked from a screen a few seconds old, and by then the agent may show another dialog where the same key means something else. Only a single digit is accepted. Like a reply, the key does not claim the terminal's size and clears the session's attention. Every `answer-session` is answered with `answer-result` (`{ sessionId, key, ok, reason }`) and logged at INFO as `Answer to session …`.
+
+Checked on 5 December 2026 by rendering captures of a real Claude Code 2.1.337 permission dialog and a Codex 0.174.0 approval dialog through `ScreenModel`: both rendered as on a terminal, and `dialog_offers` accepted each option under its own key and refused a key under another option's words.
+
 ## Reaching the backend over Tailscale
 
 The desktop app's backend takes a free port at each launch, and Tailscale Serve proxies a fixed one, so Serve went stale on every relaunch. With `[phone] tailscale-serve` on, startup runs `backend/tailscale_serve.py`: it reads `tailscale serve status --json`, leaves Serve alone if its HTTPS root already proxies to this port (an in-place upgrade keeps the port), and otherwise runs `tailscale serve --bg <port>`. It runs in the deferred startup work beside the discovery files, so a slow or missing `tailscale` never holds up the server; failures are logged, never raised. It is off by default because Serve opens the backend to the whole tailnet, and it replaces whatever the machine's Serve site had at its root.
