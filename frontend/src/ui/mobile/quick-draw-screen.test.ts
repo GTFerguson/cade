@@ -8,13 +8,16 @@ afterEach(() => vi.useRealTimers());
 /** Let a newly dealt card take answers. */
 const settle = () => vi.advanceTimersByTime(CARD_SETTLE_MS);
 
+/** The sessions as the backend lists them, each waiting one with the screen it rendered. */
+const withScreens = (sessions: QueueCardSession[], screens: Record<string, string[]>) =>
+  sessions.map((s) => ({ ...s, screen: screens[s.id] ?? null }));
+
 function setup(initial: QueueCardSession[], screens: Record<string, string[]> = {}) {
   let sessions = initial;
   const onGoTo = vi.fn();
   const onAnswer = vi.fn();
   const screen = new QuickDrawScreen({
-    getSessions: () => sessions,
-    getScreenLines: (id) => screens[id] ?? null,
+    getSessions: () => withScreens(sessions, screens),
     onGoTo,
     onAnswer,
     onBack: vi.fn(),
@@ -45,14 +48,14 @@ describe("the quick-draw screen", () => {
     expect(card()!.querySelector(".quick-draw-message")!.textContent).toContain("use Bash");
   });
 
-  it("quotes the bottom of the agent's screen when this device has it open", () => {
+  it("quotes the bottom of the agent's screen when it shows no dialog to answer", () => {
     const { card } = setup([perm], { p: ["Do you want to proceed?", "❯ 1. Yes", "  2. No", "", ""] });
     expect(card()!.querySelector(".quick-draw-screen")!.textContent).toBe(
       "Do you want to proceed?\n❯ 1. Yes\n  2. No",
     );
   });
 
-  it("quotes nothing for a session this device does not have open", () => {
+  it("quotes nothing when the backend sent no screen", () => {
     const { card } = setup([perm]);
     expect(card()!.querySelector(".quick-draw-screen")).toBeNull();
   });
@@ -158,7 +161,7 @@ describe("answering from a card", () => {
     expect(onAnswer).not.toHaveBeenCalled();
     settle();
     answerRow(screen, "1").click();
-    expect(onAnswer).toHaveBeenCalledWith("p", "1");
+    expect(onAnswer).toHaveBeenCalledWith("p", "1", "Yes");
   });
 
   it("does not let a double tap answer the next card too", () => {
@@ -190,12 +193,39 @@ describe("answering from a card", () => {
     expect(answers(setup([claude], { p: ["● Working…"] }).screen)).toEqual([]);
   });
 
-  it("sends the option's key and deals the next card", () => {
+  it("sends the option's key with its words and deals the next card", () => {
     const { screen, card, onAnswer } = setup([claude, done], { p: DIALOG });
     settle();
     answerRow(screen, "3").click();
-    expect(onAnswer).toHaveBeenCalledWith("p", "3");
+    expect(onAnswer).toHaveBeenCalledWith("p", "3", "No");
     expect(card()!.dataset["session"]).toBe("d");
+  });
+
+  it("brings a card back with the reason when its answer did not go in", () => {
+    const { screen, card, onAnswer } = setup([claude, done], { p: DIALOG });
+    settle();
+    answerRow(screen, "3").click();
+    expect(card()!.dataset["session"]).toBe("d");
+
+    screen.answerFailed("p", "the prompt on the session has changed");
+
+    expect(card()!.dataset["session"]).toBe("p");
+    expect(card()!.querySelector(".quick-draw-mark")!.textContent).toBe("not answered");
+    expect(card()!.querySelector(".quick-draw-notice")!.textContent).toContain("the prompt on the session has changed");
+    settle();
+    answerRow(screen, "1").click();
+    expect(onAnswer).toHaveBeenLastCalledWith("p", "1", "Yes");
+    expect(onAnswer).toHaveBeenCalledTimes(2);
+  });
+
+  it("ignores a failed answer for a session no longer waiting", () => {
+    const { screen, card, set } = setup([claude, done], { p: DIALOG });
+    settle();
+    answerRow(screen, "1").click();
+    set([done]);
+    screen.answerFailed("p", "no answer from CADE");
+    expect(card()!.dataset["session"]).toBe("d");
+    expect(screen.element.querySelector(".quick-draw-notice")).toBeNull();
   });
 
   it("cannot answer the same wait twice, even before the backend hears", () => {
@@ -315,7 +345,7 @@ describe("a Codex card", () => {
     ]);
     settle();
     screen.element.querySelector<HTMLElement>('.quick-draw-answer[data-key="1"]')!.click();
-    expect(onAnswer).toHaveBeenCalledWith("c", "1");
+    expect(onAnswer).toHaveBeenCalledWith("c", "1", "Yes, proceed (y)");
   });
 });
 
@@ -327,8 +357,7 @@ describe("replying to a finished turn from the queue", () => {
   function withTarget(sessions: QueueCardSession[], screens: Record<string, string[]>) {
     const onReplyTarget = vi.fn();
     const screen = new QuickDrawScreen({
-      getSessions: () => sessions,
-      getScreenLines: (id) => screens[id] ?? null,
+      getSessions: () => withScreens(sessions, screens),
       onGoTo: vi.fn(),
       onAnswer: vi.fn(),
       onBack: vi.fn(),
@@ -344,7 +373,7 @@ describe("replying to a finished turn from the queue", () => {
     expect(screen.element.querySelector(".quick-draw-message")!.textContent).toBe("Tests pass; pushed the branch.");
   });
 
-  it("takes a typed reply for a finished turn open on this phone", () => {
+  it("takes a typed reply for a finished turn", () => {
     const { screen, onReplyTarget } = withTarget([finished], { f: ["●  done"] });
     expect(screen.replyTarget()).toEqual({ id: "f", name: "padarax" });
     expect(onReplyTarget).toHaveBeenLastCalledWith({ id: "f", name: "padarax" });
@@ -470,7 +499,6 @@ describe("the conversation on the card in hand", () => {
     const requestMessages = vi.fn(() => connected);
     const screen = new QuickDrawScreen({
       getSessions: () => sessions,
-      getScreenLines: () => null,
       onGoTo: vi.fn(),
       onAnswer: vi.fn(),
       onBack: vi.fn(),

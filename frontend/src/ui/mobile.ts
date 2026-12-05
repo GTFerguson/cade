@@ -6,7 +6,13 @@
  * MobileScreen pushed onto the ScreenManager.
  */
 
-import type { Component, FileChangesMessage, LiveSessionInfo, ReplyResultMessage } from "../types";
+import type {
+  AnswerResultMessage,
+  Component,
+  FileChangesMessage,
+  LiveSessionInfo,
+  ReplyResultMessage,
+} from "../types";
 import { sessionsToAdopt } from "../tabs/tab-manager";
 import { openExternal } from "@core/platform/tauri-bridge";
 import { usesPhoneLayout } from "../platform/shell-kind";
@@ -70,10 +76,6 @@ export interface MobileUICallbacks {
   getDashboardContainer: () => HTMLElement | null;
   /** Whether the active tab has a dashboard config loaded. */
   dashboardHasConfig: () => boolean;
-  /** The agent's screen in the tab for a session, or null with no such tab. */
-  getScreenLines: (sessionId: string) => string[] | null;
-  /** Send a key to the agent in the tab for a session. */
-  answerSession: (sessionId: string, key: string) => void;
 }
 
 export class MobileUI implements Component {
@@ -224,8 +226,7 @@ export class MobileUI implements Component {
     // An open tab's attention just changed: the queue should hear of it now,
     // not at its next timed refresh.
     if (this.activeQueue && this.screenManager.current() === this.activeQueue) {
-      const ws = this.callbacks.getActiveWs();
-      if (ws.isConnected()) ws.requestSessionList();
+      this.requestSessions();
     }
   }
 
@@ -443,8 +444,7 @@ export class MobileUI implements Component {
       this.activeMenu?.refresh();
     });
     // Ask for the backend's live sessions; the menu re-renders on reply.
-    const ws = this.callbacks.getActiveWs();
-    if (ws.isConnected()) ws.requestSessionList();
+    this.requestSessions();
   }
 
   /**
@@ -467,6 +467,7 @@ export class MobileUI implements Component {
           ...(s.attentionAt !== undefined && { attentionAt: s.attentionAt }),
           message: s.attentionMessage ?? null,
           agent: s.agent,
+          screen: s.screen ?? null,
         };
       });
   }
@@ -534,9 +535,44 @@ export class MobileUI implements Component {
     timer = setTimeout(() => finish("no answer from CADE"), REPLY_ANSWER_TIMEOUT_MS);
   }
 
+  /**
+   * The backend types the key, so the session needs no tab here, and says
+   * whether it went in. A refused answer brings its card back with the
+   * reason; the queue has already moved on to the next card meanwhile.
+   */
+  private answerFromQueue(queue: QuickDrawScreen, sessionId: string, key: string, label: string): void {
+    const ws = this.callbacks.getActiveWs();
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const finish = (reason: string | null) => {
+      ws.off("answer-result", onResult);
+      if (timer !== null) clearTimeout(timer);
+      if (reason === null) {
+        this.requestSessions();
+        return;
+      }
+      queue.answerFailed(sessionId, reason);
+      ws.sendDiagnostic("answer-not-sent", `session ${sessionId} key ${key}: ${reason}`);
+    };
+    const onResult = (message: AnswerResultMessage) => {
+      if (message.sessionId !== sessionId || message.key !== key) return;
+      finish(message.ok ? null : (message.reason ?? "refused"));
+    };
+    ws.on("answer-result", onResult);
+    if (!ws.answerSession(sessionId, key, label)) {
+      finish("the phone is not connected to CADE; try again in a moment");
+      return;
+    }
+    timer = setTimeout(() => finish("no answer from CADE"), REPLY_ANSWER_TIMEOUT_MS);
+  }
+
+  /**
+   * Every listing the phone asks for carries the waiting sessions' screens,
+   * where the queue reads their dialogs: one without them would take the
+   * answers off the cards until the next.
+   */
   private requestSessions(): void {
     const ws = this.callbacks.getActiveWs();
-    if (ws.isConnected()) ws.requestSessionList();
+    if (ws.isConnected()) ws.requestSessionList({ screens: true });
   }
 
   private updateQueueCount(): void {
@@ -562,7 +598,6 @@ export class MobileUI implements Component {
   private openQueue(): void {
     const queue = new QuickDrawScreen({
       getSessions: () => this.queueSessions(),
-      getScreenLines: (id) => this.callbacks.getScreenLines(id),
       onGoTo: (id) => {
         this.screenManager.popToRoot();
         this.activeViewer = null;
@@ -576,7 +611,7 @@ export class MobileUI implements Component {
         }
         this.focusTerminal();
       },
-      onAnswer: (id, key) => this.callbacks.answerSession(id, key),
+      onAnswer: (id, key, label) => this.answerFromQueue(queue, id, key, label),
       requestMessages: (id, before) => this.callbacks.getActiveWs().requestSessionMessages(id, before),
       onReplyTarget: (target) => {
         this.toolbar?.setPlaceholder(target ? `reply to ${target.name}…` : DEFAULT_PLACEHOLDER);
@@ -586,10 +621,7 @@ export class MobileUI implements Component {
         this.screenManager.pop();
         this.activeQueue = null;
       },
-      requestRefresh: () => {
-        const ws = this.callbacks.getActiveWs();
-        if (ws.isConnected()) ws.requestSessionList();
-      },
+      requestRefresh: () => this.requestSessions(),
     });
     this.activeQueue = queue;
     this.screenManager.push(queue);

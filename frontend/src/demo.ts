@@ -827,9 +827,26 @@ function injectMobileRemote(ws: WebSocketClient): void {
       message: "Claude needs your permission to use Bash",
     });
   }, 3000);
-  // Live sessions on the "server", answered whenever the menu opens. The
-  // demo's own tab is among them so the queue can quote its screen.
+  // Live sessions on the "server", answered whenever the menu opens. Each
+  // waiting one carries the agent screen the backend renders, so the queue
+  // offers answers whether or not the phone has a tab on it.
   const started = Date.now() / 1000;
+  const permissionScreen = (command: string) => [
+    "● Running the tests",
+    "",
+    "────────────────────────────────────────",
+    " Bash command",
+    "",
+    `   ${command}`,
+    "",
+    " Do you want to proceed?",
+    " ❯ 1. Yes",
+    "   2. Yes, and don't ask again for this",
+    "      command in this project",
+    "   3. No",
+    "",
+    " Esc to cancel · Tab to amend",
+  ];
   const demoTabId = (): string => (window as any).__cadeApp?.tabManager?.getActiveTabId() ?? "demo";
   const sessions = () => {
     const prompting = Date.now() / 1000 - started >= 3;
@@ -844,6 +861,7 @@ function injectMobileRemote(ws: WebSocketClient): void {
           attentionAt: started + 3,
           attentionMessage: prompting ? "Bash: npx vitest run ws-client" : null,
           terminals: {},
+          ...(prompting && { screen: permissionScreen("npx vitest run ws-client") }),
         },
         {
           id: "codex-demo", label: "padarax", projectPath: "/home/gary/projects/padarax",
@@ -862,6 +880,19 @@ function injectMobileRemote(ws: WebSocketClient): void {
           agent: "claude-code", createdAt: 0, lastActivity: Date.now() / 1000, alive: true, clients: 0,
           attention: "input", attentionKind: "question", attentionAt: started - 120,
           attentionMessage: "Claude has a question about the rebuild schedule", terminals: {},
+          screen: [
+            " ☐ Rebuild",
+            "",
+            " Which should run the rebuild?",
+            "",
+            " ❯ 1. Systemd timer at 03:00",
+            "      Runs nightly, whatever changed",
+            "   2. After each merge to main",
+            "      Rebuilds only when main moves",
+            "   3. Type something.",
+            "",
+            " Enter to select · ↑/↓ to navigate · Esc to cancel",
+          ],
         },
         // Joins the queue a while in, so the queue's "new" mark can be seen.
         ...(Date.now() / 1000 - started >= 12
@@ -870,6 +901,7 @@ function injectMobileRemote(ws: WebSocketClient): void {
               agent: "claude-code", createdAt: 0, lastActivity: Date.now() / 1000, alive: true, clients: 0,
               attention: "input" as const, attentionKind: "permission" as const, attentionAt: started + 12,
               attentionMessage: "Bash: git push origin feature/sso", terminals: {},
+              screen: permissionScreen("git push origin feature/sso"),
             }]
           : []),
       ],
@@ -919,6 +951,13 @@ function injectMobileRemote(ws: WebSocketClient): void {
     setTimeout(() => ws.injectEvent("reply-result", {
       type: "reply-result", sessionId, ok, reason: ok ? null : "the session has ended",
     }), 400);
+    return true;
+  };
+  // A dialog answer from a card, typed in as the backend would.
+  ws.answerSession = (sessionId: string, key: string) => {
+    setTimeout(() => ws.injectEvent("answer-result", {
+      type: "answer-result", sessionId, key, ok: true, reason: null,
+    }), 300);
     return true;
   };
   // File listing for the search screen, answered the same way.

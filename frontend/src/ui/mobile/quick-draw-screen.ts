@@ -3,10 +3,11 @@
  * a time in `drawQueue` order.
  *
  * A card names the session and its workspace, says what kind of wait it is,
- * and quotes the bottom of the agent's screen, where the prompt is drawn,
- * when this device has the session open. When that screen shows a dialog
+ * and, for a waiting agent, reads the agent's screen as the backend renders
+ * it, so no tab on the session is needed. When that screen shows a dialog
  * `promptOptions` can read, and the agent is one whose keys have been
- * checked, the card offers the dialog's own options as buttons. "go to it"
+ * checked, the card offers the dialog's own options as buttons; otherwise
+ * it quotes the bottom of the screen, where the prompt is drawn. "go to it"
  * opens the session; "next" puts the card aside for this showing of the
  * screen. The screen redraws whenever the sessions change, so a prompt
  * answered elsewhere drops out of the queue without anyone acting on its
@@ -40,6 +41,8 @@ export interface QueueCardSession {
   message?: string | null;
   /** The agent adapter running in the session, e.g. "claude-code". */
   agent?: string;
+  /** The agent's screen as rows of text, from the backend; null when none came. */
+  screen?: string[] | null;
 }
 
 /**
@@ -52,11 +55,13 @@ export const ANSWERABLE_AGENTS = new Set(["claude-code", "codex"]);
 
 export interface QuickDrawCallbacks {
   getSessions: () => QueueCardSession[];
-  /** The agent's screen for a session open on this device, else null. */
-  getScreenLines: (id: string) => string[] | null;
   onGoTo: (id: string) => void;
-  /** Send one key to the session's agent terminal, without taking over its size. */
-  onAnswer: (id: string, key: string) => void;
+  /**
+   * Pick a dialog option in the session's agent by its key; `label` is the
+   * option as the card showed it, so the pick is refused if the dialog has
+   * changed. A refusal comes back through `answerFailed`.
+   */
+  onAnswer: (id: string, key: string, label: string) => void;
   onBack: () => void;
   /** Ask for fresh sessions; called on a timer while the screen shows. */
   requestRefresh: () => void;
@@ -147,6 +152,8 @@ export class QuickDrawScreen implements MobileScreen {
   private replyTo: { id: string; name: string } | null = null;
   /** A reply on its way to a session, or one that did not get there and why. */
   private replyState = new Map<string, { sending: true } | { sending: false; reason: string }>();
+  /** Why an answer picked on a session's card did not go in, by session id. */
+  private answerRefused = new Map<string, string>();
   /** Each session's conversation as far as it has been loaded, by session id. */
   private history = new Map<string, History>();
   /** Where the card's history was scrolled to, so a redraw keeps the place. */
@@ -193,6 +200,9 @@ export class QuickDrawScreen implements MobileScreen {
     for (const key of this.answered) if (!live.has(key)) this.answered.delete(key);
     for (const key of this.firstSeen.keys()) if (!live.has(key)) this.firstSeen.delete(key);
     if (this.front && !live.has(this.front)) this.front = null;
+    for (const id of this.answerRefused.keys()) {
+      if (![...live].some((key) => key.startsWith(`${id}@`))) this.answerRefused.delete(id);
+    }
 
     const queue = drawQueue(this.callbacks.getSessions()).filter((c) => !this.answered.has(waitKey(c.session)));
     const now = Date.now();
@@ -347,14 +357,16 @@ export class QuickDrawScreen implements MobileScreen {
     card.dataset["kind"] = kind;
     card.dataset["session"] = session.id;
     const reply = this.replyState.get(session.id);
-    card.appendChild(this.headerLine(session, kind, now, reply ? (reply.sending ? "sending" : "not sent") : null));
+    const refused = this.answerRefused.get(session.id);
+    const mark = reply ? (reply.sending ? "sending" : "not sent") : refused ? "not answered" : null;
+    card.appendChild(this.headerLine(session, kind, now, mark));
 
     const scroll = document.createElement("div");
     scroll.className = "quick-draw-scroll";
     card.appendChild(scroll);
     const history = this.historyFor(session);
 
-    const lines = this.callbacks.getScreenLines(session.id);
+    const lines = session.screen ?? null;
     const options = this.answerOptions(session, kind, lines);
     // Codex says only that it is waiting; the command it wants to run is on
     // its screen, above the options.
@@ -389,6 +401,11 @@ export class QuickDrawScreen implements MobileScreen {
       const notice = document.createElement("div");
       notice.className = "quick-draw-notice";
       notice.textContent = `Not sent: ${reply.reason}. Your reply is back in the box.`;
+      scroll.appendChild(notice);
+    } else if (refused) {
+      const notice = document.createElement("div");
+      notice.className = "quick-draw-notice";
+      notice.textContent = `Not answered: ${refused}.`;
       scroll.appendChild(notice);
     }
     current.appendChild(card);
@@ -504,6 +521,20 @@ export class QuickDrawScreen implements MobileScreen {
     this.render();
   }
 
+  /**
+   * An answer picked on `id`'s card did not go in: the card comes back to
+   * hand and says why, and can be answered again.
+   */
+  answerFailed(id: string, reason: string): void {
+    const waiting = drawQueue(this.callbacks.getSessions()).find((c) => c.session.id === id);
+    if (!waiting) return;
+    this.answered.delete(waitKey(waiting.session));
+    this.skipped.delete(waitKey(waiting.session));
+    this.front = waitKey(waiting.session);
+    this.answerRefused.set(id, reason);
+    this.render();
+  }
+
   /** A one-line option row; long labels are cut short so every row is the same height. */
   private addOption(container: HTMLElement, label: string, className: string, action: () => void): HTMLElement {
     const el = document.createElement("div");
@@ -542,11 +573,13 @@ export class QuickDrawScreen implements MobileScreen {
    */
   private answer(session: QueueCardSession, kind: CardKind, option: PromptOption): void {
     if (Date.now() - this.dealtAt < CARD_SETTLE_MS) return;
-    const now = this.answerOptions(session, kind, this.callbacks.getScreenLines(session.id));
+    const latest = this.callbacks.getSessions().find((s) => s.id === session.id);
+    const now = latest ? this.answerOptions(latest, kind, latest.screen ?? null) : null;
     const same = now?.find((o) => o.key === option.key);
     if (same && same.label === option.label && !this.answered.has(waitKey(session))) {
       this.answered.add(waitKey(session));
-      this.callbacks.onAnswer(session.id, option.key);
+      this.answerRefused.delete(session.id);
+      this.callbacks.onAnswer(session.id, option.key, option.label);
     }
     this.render();
   }

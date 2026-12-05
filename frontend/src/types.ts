@@ -247,6 +247,11 @@ export interface LiveSessionInfo {
   /** The pull request for the session's branch. Absent from older backends. */
   pullRequest?: import("./tabs/pull-request").PullRequestSummary | null;
   terminals: Record<string, LiveTerminalInfo>;
+  /**
+   * The agent's screen as rows of text, rendered by the backend. Only on a
+   * session waiting on input, and only when the listing asked for screens.
+   */
+  screen?: string[];
 }
 
 export interface SessionListMessage extends BaseMessage {
@@ -269,6 +274,15 @@ export interface SessionMessagesMessage extends BaseMessage {
 export interface ReplyResultMessage extends BaseMessage {
   type: "reply-result";
   sessionId: string;
+  ok: boolean;
+  reason: string | null;
+}
+
+/** Whether an `answer-session` key was typed into the session's agent, and why not. */
+export interface AnswerResultMessage extends BaseMessage {
+  type: "answer-result";
+  sessionId: string;
+  key: string;
   ok: boolean;
   reason: string | null;
 }

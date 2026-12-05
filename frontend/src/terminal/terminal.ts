@@ -556,18 +556,6 @@ export class Terminal implements Component {
     this.scrollToBottom();
   }
 
-  /** The screen's rows as text, top to bottom, wherever the user has scrolled. */
-  screenLines(): string[] {
-    const term = this.terminal;
-    if (!term) return [];
-    const buf = term.buffer.active;
-    const lines: string[] = [];
-    for (let y = buf.baseY; y < buf.baseY + term.rows; y++) {
-      lines.push(buf.getLine(y)?.translateToString(true) ?? "");
-    }
-    return lines;
-  }
-
   /**
    * Scroll terminal to the top of the buffer.
    */
@@ -633,11 +621,6 @@ export class Terminal implements Component {
    */
   sendInput(data: string): void {
     this.ws.sendInput(data, this.sessionKey);
-  }
-
-  /** Send input without taking over the terminal's size (see `sendInput` on the socket). */
-  sendInputKeepingSize(data: string): void {
-    this.ws.sendInput(data, this.sessionKey, { keepSize: true });
   }
 
   /**

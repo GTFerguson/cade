@@ -38,6 +38,7 @@ import type {
   SessionListMessage,
   SessionMessagesMessage,
   ReplyResultMessage,
+  AnswerResultMessage,
   FileChangesMessage,
   FileChildrenMessage,
   FileContentMessage,
@@ -122,6 +123,7 @@ interface WebSocketEvents {
   "session-list": SessionListMessage;
   "session-messages": SessionMessagesMessage;
   "reply-result": ReplyResultMessage;
+  "answer-result": AnswerResultMessage;
   "session-attention": SessionAttentionMessage;
   "session-pr": SessionPrMessage;
   "session-context": SessionContextMessage;
@@ -965,9 +967,12 @@ export class WebSocketClient extends BaseWSClient {
     });
   }
 
-  /** Request the live sessions on this backend; answered by `session-list`. */
-  requestSessionList(): void {
-    this.send({ type: MessageType.LIST_SESSIONS });
+  /**
+   * Request the live sessions on this backend; answered by `session-list`.
+   * With `screens`, each session waiting on input carries its agent's screen.
+   */
+  requestSessionList(options: { screens?: boolean } = {}): void {
+    this.send({ type: MessageType.LIST_SESSIONS, ...(options.screens && { screens: true }) });
   }
 
   /**
@@ -979,6 +984,18 @@ export class WebSocketClient extends BaseWSClient {
   replySession(sessionId: string, text: string): boolean {
     if (!this.isConnected()) return false;
     this.send({ type: MessageType.REPLY_SESSION, sessionId, text });
+    return true;
+  }
+
+  /**
+   * Pick an option of the dialog a session's agent waits on, by its key,
+   * whether or not this device has a tab on it. The backend types the key
+   * only if the dialog still shows `label` under it, and answers with
+   * `answer-result`. False when not connected: nothing was sent.
+   */
+  answerSession(sessionId: string, key: string, label: string): boolean {
+    if (!this.isConnected()) return false;
+    this.send({ type: MessageType.ANSWER_SESSION, sessionId, key, label });
     return true;
   }
 
