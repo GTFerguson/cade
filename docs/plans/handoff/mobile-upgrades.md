@@ -1,7 +1,7 @@
 ---
 title: Mobile upgrades: keep cleaning up and optimising the phone experience
 created: 2026-11-27
-updated: 2026-12-02
+updated: 2026-12-05
 status: in-flight
 ---
 
@@ -21,7 +21,7 @@ Gary's direction (2 Dec): keep cleaning up and optimising the phone. The phone i
 All committed and pushed to `main`; installed through the socket and keyboard fixes below (3 Dec).
 
 - **Queue as the phone's home** (`ui/mobile/quick-draw*.ts`): bars of waiting sessions at the top; the card in hand shows the recent conversation from the agent's transcript (paged, older on scroll up), then the ask, then answers and `[open]`/`[next]` at the bottom. Permission prompts, then questions, then finished turns. Strip count `[n]` opens it. Empty queue lists the other sessions.
-- **Answers** for Claude Code and Codex dialogs, read off the screen of a tab open on the phone; keys checked in scratch sessions (27 and 30 Nov). **Replies** to finished turns from the composer, sent with `reply-session` to any session, no tab needed.
+- **Answers** for Claude Code and Codex dialogs on any session, tab or not (5 Dec, after Gary: "the mobile versions queue doesnt list options for permission asks"): the options used to be read off a tab open on the phone, and the phone usually has one, so most cards had none. The backend now renders each waiting agent's screen with pyte (`backend/terminal/screen.py`), sends it in the phone's `session-list`, and types answers itself via `answer-session`, re-checking the option first; a refused answer brings the card back "not answered". Rendering checked against real Claude Code 2.1.337 and Codex 0.174 captures; the parser still reads 2.1.337's permission dialog. See [[../../technical/core/remote-sessions#Answering a dialog without a tab]]. Keys checked in scratch sessions (27 and 30 Nov). **Replies** to finished turns from the composer, sent with `reply-session` to any session, no tab needed.
 - **Backend**: attention kind via `PermissionRequest`; closing message from `last_assistant_message`; transcript location from every hook (`transcript_path`, Codex `thread_id`); `get-session-messages`; `reply-session`; `[phone] tailscale-serve` setting.
 - **Phone lands on the queue** (2 Dec, after Gary: "I have to enter a session just to tap the top so i can get into the queue"): startup reopens the phone's still-running tabs or attaches the queue's first session instead of showing the ATTACH menu; the splash goes on connect. Also fixed: a resumed phone (including the reload after an upgrade) never started `MobileUI` and showed a bare terminal. See [[../../technical/core/frontend-architecture#Landing]].
 - **Replies confirmed** (`b83ba5c2`, after Gary on 2 Dec: "messages sent via the queue dont seem to reach the session"): the backend answers every `reply-session` with `reply-result` and logs it (`Reply to session … : typed in` or the reason in `~/.cade/logs/cade.log`); the card stays "sending" until then, else "not sent" with the reason and the text back in the box. The old path dropped replies silently when the socket was reconnecting. Paste+Enter submits in real Claude Code and Codex (pty check, 2 Dec). Whether his failed replies were that drop or something else is not yet known: the log will say on the next one.
@@ -38,10 +38,10 @@ All committed and pushed to `main`; installed through the socket and keyboard fi
 
 ## Next actions
 
-1. **Gary tries the phone.** Landing, reply confirmation, every-socket listening and the terminal keyboard guard are installed. Ask whether he misses raw typing into the terminal (vim, a plain shell); if so, add an explicit toggle rather than restoring tap-to-type. On his next reply, read `Reply to session` in `~/.cade/logs/cade.log` to see whether it was typed in. Watch for: opening straight onto the queue, history on question and finished cards, replying from a finished card, the bars at the top. Act on what he reports first. `[confirm]`
+1. **Gary tries the phone.** First: answers on permission cards for sessions the phone has no tab on (needs the install; on a refusal, `Answer to session` in `~/.cade/logs/cade.log` says why). Also landing, reply confirmation, every-socket listening and the terminal keyboard guard are installed. Ask whether he misses raw typing into the terminal (vim, a plain shell); if so, add an explicit toggle rather than restoring tap-to-type. On his next reply, read `Reply to session` in `~/.cade/logs/cade.log` to see whether it was typed in. Watch for: opening straight onto the queue, history on question and finished cards, replying from a finished card, the bars at the top. Act on what he reports first. `[confirm]`
 2. **The terminal view is still crowded** (Gary, 1 Dec: "crowded and obtuse"): the session strip carries name, agent, dots, queue count and PR mark; the key strip has a dozen keys; the lime `send` button is loud. Declutter it in the same spirit as the queue, check in the demo, show him. `[safe]`
 3. **Finished turns never leave the queue** unless someone types into the session. Give a finished card a way to be marked seen without replying, and decide with Gary whether a seen turn leaves the queue or only the count. `[confirm]`
-4. **Answer gaps**: dialog answers need a tab open on the phone (the screen is the only source of the options; a backend screen model would lift this); multi-select and multi-question dialogs get no buttons; Claude Code sessions started before 28 Nov lack the `PermissionRequest` hook until restarted, so their questions show no options. `[safe]`
+4. **Answer gaps**: multi-select and multi-question dialogs get no buttons; Claude Code sessions started before 28 Nov lack the `PermissionRequest` hook until restarted, so their questions show no options. `[safe]`
 5. **Agent field is the launch default**: with `auto-start-claude = false` Gary starts agents by hand, so a Codex session can be listed as `claude-code` (seen 30 Nov). Harmless for answers now; wrong anywhere the agent matters. `[safe]`
 6. **The reading view** (roadmap): the transcript reader now exists (`backend/terminal/transcript.py`), so the terminal's alternative view can reuse it. Build it switchable beside the terminal; Gary picks the default after seeing both. `[safe]`
 7. **After each shipped item**: docs in `docs/technical/` and `docs/user/mobile-guide.md` in the same change, commit and push, shrink the roadmap's phase 5. Install when Gary is waiting to try something; it reloads every window. `[safe]`
@@ -60,4 +60,4 @@ cd /home/gary/projects/cade && .venv/bin/python -m pytest backend/tests -q -p no
 cd /home/gary/projects/cade/frontend && npx tsc --noEmit -p . && npx vitest run
 ```
 
-Green on 2 Dec: 1,028 frontend, 1,616 backend. Two backend tests have each failed once in a full run and pass alone: `test_session_scope.py::TestFallback::test_runs_as_a_plain_child_without_systemd` and `test_file_tools.py::TestReadFiles::test_offset_and_limit_apply_per_file`.
+Green on 5 Dec: 1,042 frontend, 1,632 backend. Two backend tests have each failed once in a full run and pass alone: `test_session_scope.py::TestFallback::test_runs_as_a_plain_child_without_systemd` and `test_file_tools.py::TestReadFiles::test_offset_and_limit_apply_per_file`.

@@ -101,9 +101,9 @@ answering it.
 - No hook fires when the user says no to a permission dialog. A keystroke
   into the session clears attention, which covers an answer typed anywhere;
   a dialog dismissed some other way stays in the queue until the next hook.
-- A card can only quote and answer a session the phone has open as a tab.
-  Answering the others means opening a hidden tab for each, or the backend
-  keeping a screen model of its own.
+- Cards answer any session, tab or not: the backend renders each waiting
+  agent's screen and types the key (shipped 5 Dec 2026, see
+  [[../technical/core/remote-sessions#Answering a dialog without a tab]]).
 - The reading view depends on each agent's transcript format, which neither
   agent promises to keep stable.
 
