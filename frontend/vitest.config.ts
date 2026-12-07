@@ -8,6 +8,15 @@ const __dirname = dirname(__filename);
 export default defineConfig({
   resolve: {
     alias: {
+      // The markdown renderer in core/frontend and what it imports, mapped
+      // to frontend/'s copies exactly as vite.config.ts maps them.
+      "mertex.md": resolve(__dirname, "../mertex.md/dist/mertex.esm.js"),
+      marked: resolve(__dirname, "node_modules/marked"),
+      "highlight.js": resolve(__dirname, "node_modules/highlight.js"),
+      "katex/contrib/auto-render": resolve(__dirname, "node_modules/katex/dist/contrib/auto-render.mjs"),
+      "katex/dist/katex.min.css": resolve(__dirname, "node_modules/katex/dist/katex.min.css"),
+      katex: resolve(__dirname, "node_modules/katex"),
+      mermaid: resolve(__dirname, "node_modules/mermaid"),
       "@core": resolve(__dirname, "../core/frontend"),
       // core/frontend imports Tauri packages installed under frontend/.
       // Resolving from core/ won't find them, so map the subpaths explicitly

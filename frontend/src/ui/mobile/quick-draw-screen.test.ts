@@ -650,6 +650,48 @@ describe("the conversation on the card in hand", () => {
     id: "q", name: "nkrdn", attention: "input", attentionKind: "question", attentionAt: 4, message: "Red or blue?",
   };
 
+  it("renders the agent's replies as markdown, and leaves prompts and tool lines as they are", async () => {
+    const { screen } = withHistory([asking]);
+    screen.setMessages({
+      sessionId: "q", start: 0, total: 3,
+      messages: [
+        { role: "user", text: "use **bold**" },
+        { role: "assistant", text: "Two options:\n\n- **timer** at 03:00\n- `on merge`" },
+        { role: "tool", text: "Bash: ls *.md" },
+      ],
+    });
+    await vi.waitFor(() => {
+      expect(screen.element.querySelector('.quick-draw-msg[data-role="assistant"] li strong')!.textContent).toBe("timer");
+    });
+    expect(screen.element.querySelector('.quick-draw-msg[data-role="assistant"] code')!.textContent).toBe("on merge");
+    expect(screen.element.querySelector('.quick-draw-msg[data-role="user"]')!.innerHTML).toBe("use **bold**");
+    expect(screen.element.querySelector('.quick-draw-msg[data-role="tool"]')!.innerHTML).toBe("Bash: ls *.md");
+  });
+
+  it("renders a finished turn's closing reply as markdown", async () => {
+    const { screen } = withHistory([{ ...finished, message: "## Done\n\nTests pass." }]);
+    await vi.waitFor(() => {
+      expect(screen.element.querySelector(".quick-draw-message h2")!.textContent).toBe("Done");
+    });
+  });
+
+  it("keeps the markdown when a refresh changes nothing", async () => {
+    const { screen } = withHistory([{ ...finished, message: "**Pushed.**" }]);
+    await vi.waitFor(() => expect(screen.element.querySelector(".quick-draw-message strong")).not.toBeNull());
+    screen.render();
+    expect(screen.element.querySelector(".quick-draw-message strong")!.textContent).toBe("Pushed.");
+  });
+
+  it("does not let HTML in an agent's text run", async () => {
+    const { screen } = withHistory([
+      { ...finished, message: 'Look: <img src="x" onerror="window.__ran = 1"><script>window.__ran = 2</script> **done**' },
+    ]);
+    await vi.waitFor(() => expect(screen.element.querySelector(".quick-draw-message strong")).not.toBeNull());
+    const html = screen.element.querySelector(".quick-draw-message")!.innerHTML;
+    expect(html).not.toMatch(/onerror|<script/i);
+    expect((window as unknown as { __ran?: number }).__ran).toBeUndefined();
+  });
+
   it("asks for the latest messages of the card dealt", () => {
     const { requestMessages } = withHistory([finished]);
     expect(requestMessages).toHaveBeenCalledWith("f");

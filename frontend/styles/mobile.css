@@ -1006,6 +1006,86 @@
   content: "· ";
 }
 
+/* The agent's markdown, rendered (renderMarkdown in quick-draw-screen.ts):
+   compact for a phone, and anything wide scrolls sideways inside the card
+   rather than widening it. */
+.mobile-quick-draw .quick-draw-md.rendered {
+  white-space: normal;
+}
+
+.mobile-quick-draw .quick-draw-md.rendered > :first-child {
+  margin-top: 0;
+}
+
+.mobile-quick-draw .quick-draw-md.rendered > :last-child {
+  margin-bottom: 0;
+}
+
+.mobile-quick-draw .quick-draw-md p,
+.mobile-quick-draw .quick-draw-md ul,
+.mobile-quick-draw .quick-draw-md ol,
+.mobile-quick-draw .quick-draw-md blockquote,
+.mobile-quick-draw .quick-draw-md pre,
+.mobile-quick-draw .quick-draw-md table {
+  margin: 0 0 8px;
+}
+
+.mobile-quick-draw .quick-draw-md ul,
+.mobile-quick-draw .quick-draw-md ol {
+  padding-left: 18px;
+}
+
+.mobile-quick-draw .quick-draw-md h1,
+.mobile-quick-draw .quick-draw-md h2,
+.mobile-quick-draw .quick-draw-md h3,
+.mobile-quick-draw .quick-draw-md h4 {
+  margin: 10px 0 6px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.mobile-quick-draw .quick-draw-md code {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--accent-cyan);
+}
+
+.mobile-quick-draw .quick-draw-md pre {
+  padding: 8px;
+  background: var(--bg-secondary);
+  overflow-x: auto;
+}
+
+.mobile-quick-draw .quick-draw-md pre code {
+  color: var(--text-primary);
+  white-space: pre;
+}
+
+.mobile-quick-draw .quick-draw-md blockquote {
+  padding-left: 10px;
+  border-left: 2px solid var(--border-color);
+  color: var(--text-secondary);
+}
+
+.mobile-quick-draw .quick-draw-md table {
+  display: block;
+  overflow-x: auto;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.mobile-quick-draw .quick-draw-md th,
+.mobile-quick-draw .quick-draw-md td {
+  padding: 3px 8px;
+  border: 1px solid var(--border-color);
+  text-align: left;
+}
+
+.mobile-quick-draw .quick-draw-md a {
+  color: var(--accent-blue);
+}
+
 .mobile-quick-draw .quick-draw-who {
   display: flex;
   align-items: baseline;
@@ -1082,6 +1162,10 @@
 .mobile-quick-draw .quick-draw-card[data-kind="finished"] .quick-draw-message {
   font-size: 13px;
   line-height: 1.55;
+}
+
+/* Kept as typed until the markdown has rendered. */
+.mobile-quick-draw .quick-draw-card[data-kind="finished"] .quick-draw-message:not(.rendered) {
   white-space: pre-wrap;
 }
 

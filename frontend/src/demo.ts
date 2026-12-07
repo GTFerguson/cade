@@ -911,7 +911,13 @@ function injectMobileRemote(ws: WebSocketClient): void {
   const talk: Record<string, { role: "user" | "assistant" | "tool"; text: string }[]> = {
     "codex-demo": [
       { role: "user", text: "make the quest log survive a crash" },
-      { role: "assistant", text: "The log only saved on quit. I'll write it on every room change instead." },
+      {
+        role: "assistant",
+        text:
+          "The log only saved on quit. Two ways to fix it:\n\n" +
+          "| Option | Cost |\n|---|---|\n| **Save on every room change** | one write per move |\n| Save on a timer | can lose up to 30 s |\n\n" +
+          "I'll take the first and call `QuestLog.persist()` from `Room.enter`.",
+      },
       { role: "tool", text: "apply_patch" },
       { role: "tool", text: "exec_command: npm test" },
       {

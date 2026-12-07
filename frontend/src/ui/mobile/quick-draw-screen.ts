@@ -15,6 +15,8 @@
  */
 
 import { MenuNav, escapeHtml } from "@core/ui/menu-nav";
+import DOMPurify from "dompurify";
+import { MarkdownRenderer } from "@core/chat/markdown-renderer";
 import { STATUS_DISPLAY } from "../../tabs/tab-bar";
 import type { AttentionKind, AttentionState } from "../../types";
 import type { MobileScreen } from "./screen-manager";
@@ -130,6 +132,21 @@ const KIND_SAYS: Record<CardKind, string> = {
   question: "has a question",
   finished: "finished its turn",
 };
+
+let markdown: MarkdownRenderer | null = null;
+
+/**
+ * Render an agent's text as markdown into `el`. The text is the agent's,
+ * which can quote anything it read, web pages included, so the HTML is
+ * cleaned before it reaches the page: mertex.md sanitizes only when
+ * DOMPurify is installed globally, and CADE does not install it.
+ */
+async function renderMarkdown(el: HTMLElement, text: string): Promise<void> {
+  markdown ??= new MarkdownRenderer();
+  const html = await markdown.mertex.render(text);
+  el.innerHTML = DOMPurify.sanitize(html);
+  el.classList.add("rendered");
+}
 
 /** One row's first line: status glyph, group and name, then `right` (already escaped HTML). */
 function whoLine(
@@ -338,6 +355,7 @@ export class QuickDrawScreen implements MobileScreen {
     } else {
       shown.replaceChildren(...built.childNodes);
       this.shownSignature = signature;
+      void this.renderMarkdownIn(shown);
     }
 
     // Only a finished turn takes typed text: on a dialog, letters are the
@@ -469,7 +487,9 @@ export class QuickDrawScreen implements MobileScreen {
     this.renderHistory(scroll, history, last?.role === "tool" && last.text === said);
     if (said) {
       const message = document.createElement("div");
-      message.className = "quick-draw-message";
+      // A finished turn's closing reply is the agent's markdown; a prompt's
+      // ask is a command or a hook's words, shown as they are.
+      message.className = kind === "finished" ? "quick-draw-message quick-draw-md" : "quick-draw-message";
       message.textContent = said;
       scroll.appendChild(message);
     }
@@ -537,6 +557,23 @@ export class QuickDrawScreen implements MobileScreen {
     });
   }
 
+  /**
+   * Swap the plain text drawn for the agent's markdown for its rendering.
+   * Drawn plain first so the card is never empty while it renders, and
+   * rendered after the swap so a redraw that changes nothing keeps it.
+   */
+  private async renderMarkdownIn(body: HTMLElement): Promise<void> {
+    const pending = [...body.querySelectorAll<HTMLElement>(".quick-draw-md:not(.rendered)")];
+    if (pending.length === 0) return;
+    await Promise.all(pending.map((el) => renderMarkdown(el, el.textContent ?? "").catch(() => undefined)));
+    // Rendering changes the heights: put the conversation back where it was.
+    const scroll = body.querySelector<HTMLElement>(".quick-draw-scroll");
+    if (scroll && body === this.body) {
+      const kept = this.historyScroll?.key === this.shownKey ? this.historyScroll.fromBottom : null;
+      scroll.scrollTop = kept === null ? scroll.scrollHeight : scroll.scrollHeight - kept;
+    }
+  }
+
   /** The history held for a session's current wait, asking for it when there is none. */
   private historyFor(session: QueueCardSession): History {
     const key = waitKey(session);
@@ -565,7 +602,9 @@ export class QuickDrawScreen implements MobileScreen {
     }
     for (const m of omitLast ? h.messages.slice(0, -1) : h.messages) {
       const el = document.createElement("div");
-      el.className = "quick-draw-msg";
+      // The agent's replies are markdown; the user's prompts and the tool
+      // lines are shown as typed.
+      el.className = m.role === "assistant" ? "quick-draw-msg quick-draw-md" : "quick-draw-msg";
       el.dataset["role"] = m.role;
       el.textContent = m.text;
       scroll.appendChild(el);
