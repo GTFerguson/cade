@@ -497,6 +497,19 @@ class AttentionRequest(BaseModel):
     thread_id: str | None = None
 
 
+class ReplyRequest(BaseModel):
+    """A reply from the phone's queue to a session's finished turn."""
+
+    text: str
+
+
+class AnswerRequest(BaseModel):
+    """A dialog option picked on the phone's queue: its key, and its words as shown."""
+
+    key: str
+    label: str
+
+
 class PushSubscribeRequest(BaseModel):
     subscription: dict
     device: str | None = None
@@ -922,18 +935,69 @@ def create_app(config: Config | None = None) -> FastAPI:
 
     @app.get("/api/sessions")
     async def list_sessions(
+        screens: bool = False,
         cade_session: str | None = Cookie(default=None),
     ) -> JSONResponse:
-        """Live PTY sessions on this backend, newest activity first."""
+        """Live PTY sessions on this backend, newest activity first.
+
+        With `screens`, each session waiting on input carries its agent's
+        screen, for the phone's queue (see backend/terminal/screen.py).
+        """
+        from backend.terminal.screen import attach_screens
         from backend.terminal.session_listing import describe_sessions
         from backend.terminal.sessions import get_registry
 
         cfg = get_config()
         if cfg.auth_enabled and not validate_session_cookie(cade_session or "", cfg):
             return JSONResponse({"error": "Unauthorized"}, status_code=401)
-        return JSONResponse({
-            "sessions": describe_sessions(get_registry(), cfg.cli_agent.adapter_id),
-        })
+        registry = get_registry()
+        sessions = describe_sessions(registry, cfg.cli_agent.adapter_id)
+        if screens:
+            await attach_screens(registry, sessions)
+        return JSONResponse({"sessions": sessions})
+
+    # The phone's queue answers and replies over HTTP rather than its
+    # sockets: a phone's sockets die while it sleeps and take seconds to come
+    # back once it wakes, and a request made then would wait on them.
+
+    @app.post("/api/sessions/{session_id}/reply")
+    async def reply_session(
+        session_id: str,
+        body: ReplyRequest,
+        cade_session: str | None = Cookie(default=None),
+    ) -> JSONResponse:
+        """Type a reply into any session's agent, whether or not a tab is on it."""
+        from backend.terminal.reply import reply_to_session
+        from backend.terminal.sessions import get_registry
+
+        cfg = get_config()
+        if cfg.auth_enabled and not validate_session_cookie(cade_session or "", cfg):
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        reason = await reply_to_session(get_registry().get(session_id), body.text)
+        logger.info(
+            "Reply to session %s (%d chars): %s", session_id, len(body.text), reason or "typed in"
+        )
+        return JSONResponse({"ok": reason is None, "reason": reason})
+
+    @app.post("/api/sessions/{session_id}/answer")
+    async def answer_session_dialog(
+        session_id: str,
+        body: AnswerRequest,
+        cade_session: str | None = Cookie(default=None),
+    ) -> JSONResponse:
+        """Pick an option of the dialog a session's agent waits on, by its key."""
+        from backend.terminal.reply import answer_session
+        from backend.terminal.sessions import get_registry
+
+        cfg = get_config()
+        if cfg.auth_enabled and not validate_session_cookie(cade_session or "", cfg):
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        reason = await answer_session(get_registry().get(session_id), body.key, body.label)
+        logger.info(
+            "Answer to session %s (%s. %s): %s",
+            session_id, body.key, body.label, reason or "typed in",
+        )
+        return JSONResponse({"ok": reason is None, "reason": reason})
 
     @app.delete("/api/sessions/{session_id}")
     async def end_session(

@@ -6,13 +6,8 @@
  * MobileScreen pushed onto the ScreenManager.
  */
 
-import type {
-  AnswerResultMessage,
-  Component,
-  FileChangesMessage,
-  LiveSessionInfo,
-  ReplyResultMessage,
-} from "../types";
+import type { Component, FileChangesMessage, LiveSessionInfo } from "../types";
+import { queueApi } from "./mobile/queue-api";
 import { sessionsToAdopt } from "../tabs/tab-manager";
 import { openExternal } from "@core/platform/tauri-bridge";
 import { usesPhoneLayout } from "../platform/shell-kind";
@@ -48,11 +43,11 @@ const DEFAULT_PLACEHOLDER = "prompt…";
  */
 const QUEUE_COUNT_REFRESH_MS = 10_000;
 /**
- * How long a queue reply waits for the backend to say it was typed in
- * before the card calls it not sent. Long enough for a phone on a slow
- * network; a reply that lands after it is typed in all the same.
+ * How old the sessions on show may be before the queue says it is updating
+ * them: a few of its refreshes. A phone that has slept shows what it had
+ * before it slept until the first fetch after it wakes comes back.
  */
-const REPLY_ANSWER_TIMEOUT_MS = 8_000;
+const LIST_STALE_MS = 10_000;
 
 export interface MobileUICallbacks {
   sendInput: (data: string) => void;
@@ -122,6 +117,12 @@ export class MobileUI implements Component {
   initialize(): void {
     this.listenTo(this.ws);
     this.keepKeyboardOffTerminal();
+    // A phone picked up again shows what it had before it slept: fetch at
+    // once rather than at the next timed refresh, and over HTTP, since the
+    // sockets are still finding out they died.
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible" && MobileUI.isMobile()) this.requestSessions();
+    });
     // The viewer reads at the same size as the terminal.
     const applyViewerFont = (px: number) =>
       document.documentElement.style.setProperty("--mobile-code-font-size", `${px}px`);
@@ -342,12 +343,6 @@ export class MobileUI implements Component {
       this.activeQueue?.setMessages(message);
     });
 
-    ws.on("session-list", (message) => {
-      this.liveSessions = message.sessions;
-      this.activeMenu?.refresh();
-      this.activeQueue?.render();
-      this.updateQueueCount();
-    });
   }
 
   private updateVisibility(): void {
@@ -508,33 +503,21 @@ export class MobileUI implements Component {
   /**
    * The card is dealt away only once the backend says the reply was typed
    * in; otherwise it stays, says why, and the text goes back in the box.
-   * The answer is awaited on the socket the reply went out on.
    */
   private replyFromQueue(queue: QuickDrawScreen, sessionId: string, text: string): void {
-    const ws = this.callbacks.getActiveWs();
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const finish = (reason: string | null) => {
-      ws.off("reply-result", onResult);
-      if (timer !== null) clearTimeout(timer);
+    queue.replySending(sessionId);
+    void queueApi.reply(sessionId, text).then((reason) => {
       if (reason === null) {
         queue.replied(sessionId);
+        this.requestSessions();
         return;
       }
-      queue.replyFailed(sessionId, reason);
+      // The text goes back first: back in the box, it holds the card, so
+      // the refusal cannot deal another card under it.
       this.toolbar?.restoreComposer(text);
-      ws.sendDiagnostic("reply-not-sent", `session ${sessionId}: ${reason}`);
-    };
-    const onResult = (message: ReplyResultMessage) => {
-      if (message.sessionId !== sessionId) return;
-      finish(message.ok ? null : (message.reason ?? "refused"));
-    };
-    ws.on("reply-result", onResult);
-    if (!ws.replySession(sessionId, text)) {
-      finish("the phone is not connected to CADE; try again in a moment");
-      return;
-    }
-    queue.replySending(sessionId);
-    timer = setTimeout(() => finish("no answer from CADE"), REPLY_ANSWER_TIMEOUT_MS);
+      queue.replyFailed(sessionId, reason);
+      this.callbacks.getActiveWs().sendDiagnostic("reply-not-sent", `session ${sessionId}: ${reason}`);
+    });
   }
 
   /**
@@ -543,38 +526,51 @@ export class MobileUI implements Component {
    * reason; the queue has already moved on to the next card meanwhile.
    */
   private answerFromQueue(queue: QuickDrawScreen, sessionId: string, key: string, label: string): void {
-    const ws = this.callbacks.getActiveWs();
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const finish = (reason: string | null) => {
-      ws.off("answer-result", onResult);
-      if (timer !== null) clearTimeout(timer);
+    void queueApi.answer(sessionId, key, label).then((reason) => {
       if (reason === null) {
         this.requestSessions();
         return;
       }
       queue.answerFailed(sessionId, reason);
-      ws.sendDiagnostic("answer-not-sent", `session ${sessionId} key ${key}: ${reason}`);
-    };
-    const onResult = (message: AnswerResultMessage) => {
-      if (message.sessionId !== sessionId || message.key !== key) return;
-      finish(message.ok ? null : (message.reason ?? "refused"));
-    };
-    ws.on("answer-result", onResult);
-    if (!ws.answerSession(sessionId, key, label)) {
-      finish("the phone is not connected to CADE; try again in a moment");
-      return;
-    }
-    timer = setTimeout(() => finish("no answer from CADE"), REPLY_ANSWER_TIMEOUT_MS);
+      this.callbacks.getActiveWs().sendDiagnostic("answer-not-sent", `session ${sessionId} key ${key}: ${reason}`);
+    });
   }
 
+  /** A sessions request is on its way; another asked for meanwhile is sent when it is back. */
+  private listing = false;
+  private listAgain = false;
+  /** When the sessions were last fetched, so the queue can say they are old. */
+  private listedAt = 0;
+
   /**
-   * Every listing the phone asks for carries the waiting sessions' screens,
-   * where the queue reads their dialogs: one without them would take the
-   * answers off the cards until the next.
+   * Fetch every session, waiting ones with their agent's screen, where the
+   * queue reads their dialogs. Many events ask for this, so requests are
+   * coalesced: one on its way and at most one more after it.
    */
   private requestSessions(): void {
-    const ws = this.callbacks.getActiveWs();
-    if (ws.isConnected()) ws.requestSessionList({ screens: true });
+    if (this.listing) {
+      this.listAgain = true;
+      return;
+    }
+    this.listing = true;
+    if (Date.now() - this.listedAt > LIST_STALE_MS) this.activeQueue?.setStatus("updating");
+    void queueApi.listSessions().then((sessions) => {
+      this.listing = false;
+      if (sessions === null) {
+        this.activeQueue?.setStatus("offline");
+      } else {
+        this.listedAt = Date.now();
+        this.liveSessions = sessions;
+        this.activeMenu?.refresh();
+        this.activeQueue?.render();
+        this.activeQueue?.setStatus(null);
+        this.updateQueueCount();
+      }
+      if (this.listAgain) {
+        this.listAgain = false;
+        this.requestSessions();
+      }
+    });
   }
 
   private updateQueueCount(): void {

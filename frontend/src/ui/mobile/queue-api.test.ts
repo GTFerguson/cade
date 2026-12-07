@@ -1,0 +1,54 @@
+// @vitest-environment happy-dom
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { QUEUE_REQUEST_TIMEOUT_MS, queueApi } from "./queue-api";
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+const json = (body: unknown, status = 200) =>
+  Promise.resolve(new Response(JSON.stringify(body), { status }));
+
+describe("the queue's HTTP requests", () => {
+  it("lists the sessions with their screens", async () => {
+    const fetch = vi.fn((_url: string) => json({ sessions: [{ id: "s" }] }));
+    vi.stubGlobal("fetch", fetch);
+    expect(await queueApi.listSessions()).toEqual([{ id: "s" }]);
+    expect(fetch.mock.calls[0]![0]).toMatch(/\/api\/sessions\?screens=true$/);
+  });
+
+  it("says it could not list rather than reporting no sessions", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new TypeError("offline"))));
+    expect(await queueApi.listSessions()).toBeNull();
+    vi.stubGlobal("fetch", vi.fn(() => json({ error: "Unauthorized" }, 401)));
+    expect(await queueApi.listSessions()).toBeNull();
+  });
+
+  it("gives up on a request that hangs", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", vi.fn((_url: string, init: RequestInit) =>
+      new Promise((_resolve, reject) => init.signal!.addEventListener("abort", () => reject(new Error("aborted")))),
+    ));
+    const listed = queueApi.listSessions();
+    vi.advanceTimersByTime(QUEUE_REQUEST_TIMEOUT_MS);
+    expect(await listed).toBeNull();
+  });
+
+  it("posts an answer and reads back whether it went in", async () => {
+    const fetch = vi.fn((_url: string, _init: RequestInit) => json({ ok: true, reason: null }));
+    vi.stubGlobal("fetch", fetch);
+    expect(await queueApi.answer("a b", "1", "Yes")).toBeNull();
+    const [url, init] = fetch.mock.calls[0]!;
+    expect(url).toMatch(/\/api\/sessions\/a%20b\/answer$/);
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(init.body as string)).toEqual({ key: "1", label: "Yes" });
+  });
+
+  it("gives the backend's reason when a reply is refused, and its own when CADE cannot be reached", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => json({ ok: false, reason: "the session has ended" })));
+    expect(await queueApi.reply("s", "hi")).toBe("the session has ended");
+    vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new TypeError("offline"))));
+    expect(await queueApi.reply("s", "hi")).toMatch(/could not reach CADE/);
+  });
+});

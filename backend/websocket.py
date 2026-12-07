@@ -1240,11 +1240,7 @@ class ConnectionHandler:
             elif msg_type == MessageType.REPAINT:
                 await self._handle_repaint(data)
             elif msg_type == MessageType.LIST_SESSIONS:
-                await self._send_session_list(screens=data.get("screens") is True)
-            elif msg_type == MessageType.REPLY_SESSION:
-                await self._handle_reply_session(data)
-            elif msg_type == MessageType.ANSWER_SESSION:
-                await self._handle_answer_session(data)
+                await self._send_session_list()
             elif msg_type == MessageType.GET_SESSION_MESSAGES:
                 await self._handle_get_session_messages(data)
             elif msg_type == MessageType.LIST_FILES:
@@ -1466,62 +1462,6 @@ class ConnectionHandler:
         else:
             await self._send_pty_size(session_key)
 
-    async def _handle_reply_session(self, data: dict) -> None:
-        """A reply from the phone's queue to a session it may have no tab on.
-
-        Always answered, so the phone keeps the reply until it knows it was
-        typed in rather than dropping the card on a reply that went nowhere.
-        """
-        from backend.terminal.reply import reply_refusal, reply_to_session
-        from backend.terminal.sessions import get_registry
-
-        session_id = data.get("sessionId") or ""
-        text = data.get("text")
-        if not isinstance(text, str):
-            text = ""
-        session = get_registry().get(session_id)
-        reason = "this view is read-only" if self._kiosk_mode else reply_refusal(session, text)
-        if reason is None and not await reply_to_session(session, text):
-            reason = "the session has no running agent terminal"
-        logger.info(
-            "Reply to session %s (%d chars): %s", session_id, len(text), reason or "typed in"
-        )
-        await self._send({
-            "type": MessageType.REPLY_RESULT,
-            "sessionId": session_id,
-            "ok": reason is None,
-            "reason": reason,
-        })
-
-    async def _handle_answer_session(self, data: dict) -> None:
-        """A dialog option picked on the phone's queue, for a session it may have no tab on.
-
-        Always answered, so the card can say when the pick did not go in.
-        """
-        from backend.terminal.reply import answer_session
-        from backend.terminal.sessions import get_registry
-
-        session_id = data.get("sessionId") or ""
-        key = data.get("key")
-        label = data.get("label")
-        key = key if isinstance(key, str) else ""
-        label = label if isinstance(label, str) else ""
-        session = get_registry().get(session_id)
-        if self._kiosk_mode:
-            reason = "this view is read-only"
-        else:
-            reason = await answer_session(session, key, label)
-        logger.info(
-            "Answer to session %s (%s. %s): %s", session_id, key, label, reason or "typed in"
-        )
-        await self._send({
-            "type": MessageType.ANSWER_RESULT,
-            "sessionId": session_id,
-            "key": key,
-            "ok": reason is None,
-            "reason": reason,
-        })
-
     async def _handle_get_session_messages(self, data: dict) -> None:
         """A page of a session's recent messages, for the phone's queue."""
         import asyncio
@@ -1589,15 +1529,13 @@ class ConnectionHandler:
             except Exception:  # noqa: BLE001 — a dying peer is its own handler's problem
                 pass
 
-    async def _send_session_list(self, screens: bool = False) -> None:
-        from backend.terminal.screen import attach_screens
+    async def _send_session_list(self) -> None:
         from backend.terminal.session_listing import describe_sessions
 
-        registry = get_registry()
-        sessions = describe_sessions(registry, self._config.cli_agent.adapter_id)
-        if screens:
-            await attach_screens(registry, sessions)
-        await self._send({"type": MessageType.SESSION_LIST, "sessions": sessions})
+        await self._send({
+            "type": MessageType.SESSION_LIST,
+            "sessions": describe_sessions(get_registry(), self._config.cli_agent.adapter_id),
+        })
 
     def _resolve_root(self, root_name: str | None) -> Path:
         """Return the root path for a tree/file request.

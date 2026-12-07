@@ -62,8 +62,10 @@ def reply_refusal(session, text: str) -> str | None:
     return None
 
 
-async def reply_to_session(session, text: str) -> bool:
-    """Type a reply into the session's agent terminal; False when there is none.
+async def reply_to_session(session, text: str) -> str | None:
+    """Type a reply into the session's agent terminal.
+
+    Returns why it was not typed in, or None once it was.
 
     Like a keystroke, a reply means the user has dealt with what the agent
     was waiting on, so the session's attention is cleared and every
@@ -76,14 +78,15 @@ async def reply_to_session(session, text: str) -> bool:
         broadcast_attention,
     )
 
-    if reply_refusal(session, text) is not None:
-        return False
+    reason = reply_refusal(session, text)
+    if reason is not None:
+        return reason
     terminal = session.get_terminal(SessionKey.CLAUDE)
     await terminal.pty.write(reply_input(text, terminal.paste_watch.enabled))
     after = attention_after_keystroke(session.attention)
     if apply_attention(session, after, session.attention_message if after else None):
         await broadcast_attention(session)
-    return True
+    return None
 
 
 # A dialog's option line, "❯ 1. Yes" or "  2. No", and the footer under the

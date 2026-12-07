@@ -7,13 +7,14 @@ from pathlib import Path
 import pytest
 
 from backend.models import TerminalSize
-from backend.protocol import MessageType, SessionKey
+from backend.protocol import SessionKey
 from backend.terminal.attention import IDLE, NEEDS_INPUT, apply_attention
 from backend.terminal.reply import answer_session, dialog_offers
 from backend.terminal.screen import attach_screens
 from backend.terminal.session_listing import describe_sessions
-from backend.terminal.sessions import PTYSession, SessionRegistry, get_registry, set_registry
-from backend.tests.test_multi_client_attach import attach_handler, make_pty
+from backend.terminal.sessions import PTYSession, SessionRegistry
+from backend.tests.test_attention import api_client  # noqa: F401
+from backend.tests.test_multi_client_attach import make_pty
 
 # A permission dialog as Claude Code 2.1 draws it, with the cursor parked
 # on the first option; options wrap onto indented lines.
@@ -97,25 +98,15 @@ class TestScreensInTheListing:
         assert " ❯ 1. Yes" in by_id["waiting"]["screen"]
         assert "screen" not in by_id["finished"]
 
-    @pytest.mark.asyncio
-    async def test_the_listing_carries_screens_only_when_asked(self, temp_dir: Path):
-        previous = get_registry()
-        registry = SessionRegistry()
-        set_registry(registry)
-        try:
-            session = waiting_session(temp_dir)
-            registry._sessions["s"] = session
-            handler = attach_handler(session, temp_dir)
+    def test_the_listing_carries_screens_only_when_asked(self, api_client, temp_dir: Path):
+        client, registry = api_client
+        registry._sessions["s"] = waiting_session(temp_dir)
 
-            await handler._handle_message({"type": MessageType.LIST_SESSIONS})
-            plain = handler._ws.send_json.await_args.args[0]
-            await handler._handle_message({"type": MessageType.LIST_SESSIONS, "screens": True})
-            with_screens = handler._ws.send_json.await_args.args[0]
+        plain = client.get("/api/sessions").json()["sessions"][0]
+        with_screens = client.get("/api/sessions?screens=true").json()["sessions"][0]
 
-            assert "screen" not in plain["sessions"][0]
-            assert " Do you want to proceed?" in with_screens["sessions"][0]["screen"]
-        finally:
-            set_registry(previous)
+        assert "screen" not in plain
+        assert " Do you want to proceed?" in with_screens["screen"]
 
 
 class TestDialogOffers:
@@ -181,41 +172,22 @@ class TestAnswerSession:
         assert await answer_session(bare, "1", "Yes") == "the session has no running agent terminal"
 
 
-class TestAnswerMessage:
-    @pytest.mark.asyncio
-    async def test_answers_a_session_the_sender_is_not_attached_to(self, temp_dir: Path):
-        previous = get_registry()
-        registry = SessionRegistry()
-        set_registry(registry)
-        try:
-            phone_tab = PTYSession(id="phone-tab", project_path=temp_dir)
-            phone_tab.add_terminal(SessionKey.CLAUDE, make_pty())
-            elsewhere = waiting_session(temp_dir, "elsewhere")
-            registry._sessions["elsewhere"] = elsewhere
-            handler = attach_handler(phone_tab, temp_dir)
+class TestAnswerEndpoint:
+    def test_answers_any_session_over_http(self, api_client, temp_dir: Path):
+        client, registry = api_client
+        session = waiting_session(temp_dir, "elsewhere")
+        registry._sessions["elsewhere"] = session
 
-            await handler._handle_message({
-                "type": MessageType.ANSWER_SESSION, "sessionId": "elsewhere",
-                "key": "1", "label": "Yes",
-            })
+        res = client.post("/api/sessions/elsewhere/answer", json={"key": "1", "label": "Yes"})
 
-            elsewhere.get_terminal(SessionKey.CLAUDE).pty.write.assert_awaited_once_with("1")
-            handler._ws.send_json.assert_any_await({
-                "type": MessageType.ANSWER_RESULT, "sessionId": "elsewhere", "key": "1",
-                "ok": True, "reason": None,
-            })
-        finally:
-            set_registry(previous)
+        assert res.json() == {"ok": True, "reason": None}
+        session.get_terminal(SessionKey.CLAUDE).pty.write.assert_awaited_once_with("1")
+        assert session.attention is None
 
-    @pytest.mark.asyncio
-    async def test_a_refusal_is_said_out_loud(self, temp_dir: Path):
-        session = PTYSession(id="s", project_path=temp_dir)
-        session.add_terminal(SessionKey.CLAUDE, make_pty())
-        handler = attach_handler(session, temp_dir)
-        await handler._handle_message(
-            {"type": MessageType.ANSWER_SESSION, "sessionId": "gone", "key": "1", "label": "Yes"}
-        )
-        handler._ws.send_json.assert_any_await({
-            "type": MessageType.ANSWER_RESULT, "sessionId": "gone", "key": "1",
-            "ok": False, "reason": "the session has ended",
-        })
+    def test_a_refusal_is_said_out_loud(self, api_client, temp_dir: Path):
+        client, registry = api_client
+        registry._sessions["s"] = waiting_session(temp_dir)
+        res = client.post("/api/sessions/gone/answer", json={"key": "1", "label": "Yes"})
+        assert res.json() == {"ok": False, "reason": "the session has ended"}
+        res = client.post("/api/sessions/s/answer", json={"key": "2", "label": "No"})
+        assert res.json() == {"ok": False, "reason": "the prompt on the session has changed"}

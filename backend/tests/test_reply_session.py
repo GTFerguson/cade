@@ -6,11 +6,12 @@ from pathlib import Path
 
 import pytest
 
-from backend.protocol import MessageType, SessionKey
-from backend.terminal.attention import IDLE, NEEDS_INPUT, apply_attention
+from backend.protocol import SessionKey
+from backend.terminal.attention import IDLE, apply_attention
 from backend.terminal.reply import BracketedPasteWatch, reply_input, reply_to_session
-from backend.terminal.sessions import PTYSession, SessionRegistry, get_registry, set_registry
-from backend.tests.test_multi_client_attach import attach_handler, make_pty
+from backend.terminal.sessions import PTYSession
+from backend.tests.test_attention import api_client  # noqa: F401
+from backend.tests.test_multi_client_attach import make_pty
 
 
 class TestBracketedPasteWatch:
@@ -49,7 +50,7 @@ class TestReplyToSession:
         terminal = session.add_terminal(SessionKey.CLAUDE, make_pty())
         apply_attention(session, IDLE, "Tests pass. Next?")
 
-        assert await reply_to_session(session, "start on the map fog") is True
+        assert await reply_to_session(session, "start on the map fog") is None
 
         terminal.pty.write.assert_awaited_once_with("\x1b[200~start on the map fog\x1b[201~\r")
         assert session.attention is None
@@ -65,69 +66,34 @@ class TestReplyToSession:
     @pytest.mark.asyncio
     async def test_nothing_to_reply_to(self, temp_dir: Path):
         session = PTYSession(id="s", project_path=temp_dir)
-        assert await reply_to_session(session, "ok") is False
+        assert await reply_to_session(session, "ok") == "the session has no running agent terminal"
         terminal = session.add_terminal(SessionKey.CLAUDE, make_pty())
-        assert await reply_to_session(session, "   ") is False
+        assert await reply_to_session(session, "   ") == "the reply is empty"
         terminal.exited = True
-        assert await reply_to_session(session, "ok") is False
+        assert await reply_to_session(session, "ok") == "the session has no running agent terminal"
         terminal.pty.write.assert_not_awaited()
 
 
-class TestReplyMessage:
-    @pytest.mark.asyncio
-    async def test_replies_to_a_session_the_sender_is_not_attached_to(self, temp_dir: Path):
-        previous = get_registry()
-        registry = SessionRegistry()
-        set_registry(registry)
-        try:
-            phone_tab = PTYSession(id="phone-tab", project_path=temp_dir)
-            phone_tab.add_terminal(SessionKey.CLAUDE, make_pty())
-            elsewhere = PTYSession(id="elsewhere", project_path=temp_dir)
-            target = elsewhere.add_terminal(SessionKey.CLAUDE, make_pty())
-            apply_attention(elsewhere, NEEDS_INPUT, "Waiting")
-            registry._sessions["elsewhere"] = elsewhere
-            handler = attach_handler(phone_tab, temp_dir)
+class TestReplyEndpoint:
+    def test_replies_to_any_session_over_http(self, api_client, temp_dir: Path):
+        client, registry = api_client
+        elsewhere = PTYSession(id="elsewhere", project_path=temp_dir)
+        target = elsewhere.add_terminal(SessionKey.CLAUDE, make_pty())
+        apply_attention(elsewhere, IDLE, "Done")
+        registry._sessions["elsewhere"] = elsewhere
 
-            await handler._handle_message(
-                {"type": MessageType.REPLY_SESSION, "sessionId": "elsewhere", "text": "go ahead"}
-            )
+        res = client.post("/api/sessions/elsewhere/reply", json={"text": "go ahead"})
 
-            target.pty.write.assert_awaited_once_with("\x1b[200~go ahead\x1b[201~\r")
-            assert elsewhere.attention is None
-            handler._ws.send_json.assert_any_await(
-                {"type": MessageType.REPLY_RESULT, "sessionId": "elsewhere", "ok": True, "reason": None}
-            )
-        finally:
-            set_registry(previous)
+        assert res.json() == {"ok": True, "reason": None}
+        target.pty.write.assert_awaited_once_with("\x1b[200~go ahead\x1b[201~\r")
+        assert elsewhere.attention is None
 
-    @pytest.mark.asyncio
-    async def test_an_unknown_session_is_refused_out_loud(self, temp_dir: Path):
-        session = PTYSession(id="s", project_path=temp_dir)
-        terminal = session.add_terminal(SessionKey.CLAUDE, make_pty())
-        handler = attach_handler(session, temp_dir)
-        await handler._handle_message({"type": MessageType.REPLY_SESSION, "sessionId": "nope", "text": "x"})
-        terminal.pty.write.assert_not_awaited()
-        handler._ws.send_json.assert_any_await({
-            "type": MessageType.REPLY_RESULT, "sessionId": "nope", "ok": False,
-            "reason": "the session has ended",
-        })
-
-    @pytest.mark.asyncio
-    async def test_a_session_without_an_agent_terminal_is_refused_out_loud(self, temp_dir: Path):
-        previous = get_registry()
-        registry = SessionRegistry()
-        set_registry(registry)
-        try:
-            phone_tab = PTYSession(id="phone-tab", project_path=temp_dir)
-            phone_tab.add_terminal(SessionKey.CLAUDE, make_pty())
-            registry._sessions["bare"] = PTYSession(id="bare", project_path=temp_dir)
-            handler = attach_handler(phone_tab, temp_dir)
-
-            await handler._handle_message({"type": MessageType.REPLY_SESSION, "sessionId": "bare", "text": "x"})
-
-            handler._ws.send_json.assert_any_await({
-                "type": MessageType.REPLY_RESULT, "sessionId": "bare", "ok": False,
-                "reason": "the session has no running agent terminal",
-            })
-        finally:
-            set_registry(previous)
+    def test_refusals_are_said_out_loud(self, api_client, temp_dir: Path):
+        client, registry = api_client
+        registry._sessions["bare"] = PTYSession(id="bare", project_path=temp_dir)
+        assert client.post("/api/sessions/nope/reply", json={"text": "x"}).json() == {
+            "ok": False, "reason": "the session has ended",
+        }
+        assert client.post("/api/sessions/bare/reply", json={"text": "x"}).json() == {
+            "ok": False, "reason": "the session has no running agent terminal",
+        }

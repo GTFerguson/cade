@@ -24,9 +24,7 @@ class MessageType:
     SET_GROUP = "set-group"  # Move the session to a tab group: { type, group: str } (empty removes it from its group)
     PING = "ping"  # Liveness probe: { type, t?: number } — answered with PONG carrying the same t
     REPAINT = "repaint"  # Ask the TUI in a terminal to redraw itself: { type, sessionKey?: str }
-    LIST_SESSIONS = "list-sessions"  # Request live PTY sessions on this backend: { type, screens?: bool } (screens adds each waiting session's agent screen)
-    REPLY_SESSION = "reply-session"  # Submit a reply to any session's agent, no tab needed: { type, sessionId, text }
-    ANSWER_SESSION = "answer-session"  # Pick a dialog option in any session's agent, no tab needed: { type, sessionId, key, label }
+    LIST_SESSIONS = "list-sessions"  # Request live PTY sessions on this backend: { type }
     GET_SESSION_MESSAGES = "get-session-messages"  # Recent messages from a session's agent transcript: { type, sessionId, before?, limit? }
     LIST_FILES = "list-files"  # Flat project file list for search: { type, root?: str }
     GET_FILE_DIFF = "get-file-diff"  # Git diff of one file against HEAD: { type, path: str, root?: str }
@@ -47,8 +45,6 @@ class MessageType:
     PTY_SIZE = "pty-size"  # The PTY's current size and owner: { type, sessionKey, cols, rows, controller: str | None }
     SESSION_LIST = "session-list"  # Live sessions on this backend: { type, sessions: list[dict] }
     SESSION_MESSAGES = "session-messages"  # { type, sessionId, messages: [{role, text}], start, total, attentionAt }
-    REPLY_RESULT = "reply-result"  # Whether a reply-session was typed in: { type, sessionId, ok: bool, reason: str | None }
-    ANSWER_RESULT = "answer-result"  # Whether an answer-session was typed in: { type, sessionId, key, ok: bool, reason: str | None }
     GROUP_CHANGED = "group-changed"  # The session moved tab group: { type, sessionId, group: str | None }
     SESSION_CONTEXT = "session-context"  # Working tree of the session's project: { type, sessionId, context: {branch,uncommitted,unpushed,handoff}|None }
     SESSION_PR = "session-pr"  # Pull request of the session's branch: { type, sessionId, pr: {number,title,url,draft,checks,review,conflicts}|None }

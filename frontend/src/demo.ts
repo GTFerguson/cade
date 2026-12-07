@@ -18,6 +18,8 @@
  */
 
 import type { WebSocketClient } from "./platform/websocket";
+import type { LiveSessionInfo } from "./types";
+import { queueApi } from "./ui/mobile/queue-api";
 import { applySavedTheme } from "./config/themes";
 import bibleFixtures from "./demo-fixtures/bibles.json";
 
@@ -848,67 +850,63 @@ function injectMobileRemote(ws: WebSocketClient): void {
     " Esc to cancel · Tab to amend",
   ];
   const demoTabId = (): string => (window as any).__cadeApp?.tabManager?.getActiveTabId() ?? "demo";
-  const sessions = () => {
+  const sessions = (): LiveSessionInfo[] => {
     const prompting = Date.now() / 1000 - started >= 3;
-    ws.injectEvent("session-list", {
-      type: "session-list",
-      sessions: [
-        {
-          id: demoTabId(), label: "demo", projectPath: "/home/gary/projects/cade",
-          agent: "claude-code", createdAt: 0, lastActivity: Date.now() / 1000, alive: true, clients: 2,
-          attention: prompting ? "input" : "working",
-          attentionKind: prompting ? "permission" : null,
-          attentionAt: started + 3,
-          attentionMessage: prompting ? "Bash: npx vitest run ws-client" : null,
-          terminals: {},
-          ...(prompting && { screen: permissionScreen("npx vitest run ws-client") }),
+    return [
+      {
+        id: demoTabId(), label: "demo", projectPath: "/home/gary/projects/cade",
+        agent: "claude-code", createdAt: 0, lastActivity: Date.now() / 1000, alive: true, clients: 2,
+        attention: prompting ? "input" : "working",
+        attentionKind: prompting ? "permission" : null,
+        attentionAt: started + 3,
+        attentionMessage: prompting ? "Bash: npx vitest run ws-client" : null,
+        terminals: {},
+        ...(prompting && { screen: permissionScreen("npx vitest run ws-client") }),
+      },
+      {
+        id: "codex-demo", label: "padarax", projectPath: "/home/gary/projects/padarax",
+        agent: "codex", createdAt: 0, lastActivity: Date.now() / 1000, alive: true, clients: 1,
+        attention: "idle", attentionAt: started - 600, terminals: {},
+        attentionMessage:
+          "The quest log now saves on every room change, so a crash no longer loses progress.\n\n" +
+          "Tests pass (212). I pushed feature/quest-log and opened #88. Want me to start on the map fog next?",
+        pullRequest: {
+          number: 88, title: "Quest log", url: "https://github.com/",
+          draft: false, checks: "passing", review: "approved", conflicts: false,
         },
-        {
-          id: "codex-demo", label: "padarax", projectPath: "/home/gary/projects/padarax",
-          agent: "codex", createdAt: 0, lastActivity: Date.now() / 1000, alive: true, clients: 1,
-          attention: "idle", attentionAt: started - 600, terminals: {},
-          attentionMessage:
-            "The quest log now saves on every room change, so a crash no longer loses progress.\n\n" +
-            "Tests pass (212). I pushed feature/quest-log and opened #88. Want me to start on the map fog next?",
-          pullRequest: {
-            number: 88, title: "Quest log", url: "https://github.com/",
-            draft: false, checks: "passing", review: "approved", conflicts: false,
-          },
-        },
-        {
-          id: "shell-demo", label: "nkrdn", projectPath: "/home/gary/projects/nkrdn",
-          agent: "claude-code", createdAt: 0, lastActivity: Date.now() / 1000, alive: true, clients: 0,
-          attention: "input", attentionKind: "question", attentionAt: started - 120,
-          attentionMessage: "Claude has a question about the rebuild schedule", terminals: {},
-          screen: [
-            " ☐ Rebuild",
-            "",
-            " Which should run the rebuild?",
-            "",
-            " ❯ 1. Systemd timer at 03:00",
-            "      Runs nightly, whatever changed",
-            "   2. After each merge to main",
-            "      Rebuilds only when main moves",
-            "   3. Type something.",
-            "",
-            " Enter to select · ↑/↓ to navigate · Esc to cancel",
-          ],
-        },
-        // Joins the queue a while in, so the queue's "new" mark can be seen.
-        ...(Date.now() / 1000 - started >= 12
-          ? [{
-              id: "late-demo", label: "airplai", projectPath: "/home/gary/projects/airplai",
-              agent: "claude-code", createdAt: 0, lastActivity: Date.now() / 1000, alive: true, clients: 0,
-              attention: "input" as const, attentionKind: "permission" as const, attentionAt: started + 12,
-              attentionMessage: "Bash: git push origin feature/sso", terminals: {},
-              screen: permissionScreen("git push origin feature/sso"),
-            }]
-          : []),
-      ],
-    });
+      },
+      {
+        id: "shell-demo", label: "nkrdn", projectPath: "/home/gary/projects/nkrdn",
+        agent: "claude-code", createdAt: 0, lastActivity: Date.now() / 1000, alive: true, clients: 0,
+        attention: "input", attentionKind: "question", attentionAt: started - 120,
+        attentionMessage: "Claude has a question about the rebuild schedule", terminals: {},
+        screen: [
+          " ☐ Rebuild",
+          "",
+          " Which should run the rebuild?",
+          "",
+          " ❯ 1. Systemd timer at 03:00",
+          "      Runs nightly, whatever changed",
+          "   2. After each merge to main",
+          "      Rebuilds only when main moves",
+          "   3. Type something.",
+          "",
+          " Enter to select · ↑/↓ to navigate · Esc to cancel",
+        ],
+      },
+      // Joins the queue a while in, so the queue's "new" mark can be seen.
+      ...(Date.now() / 1000 - started >= 12
+        ? [{
+            id: "late-demo", label: "airplai", projectPath: "/home/gary/projects/airplai",
+            agent: "claude-code", createdAt: 0, lastActivity: Date.now() / 1000, alive: true, clients: 0,
+            attention: "input" as const, attentionKind: "permission" as const, attentionAt: started + 12,
+            attentionMessage: "Bash: git push origin feature/sso", terminals: {},
+            screen: permissionScreen("git push origin feature/sso"),
+          }]
+        : []),
+    ] as LiveSessionInfo[];
   };
-  setTimeout(sessions, 600);
-  setInterval(sessions, 4000);
+  queueApi.listSessions = async () => sessions();
   // Recent messages for the queue's cards, answered as the backend would.
   const talk: Record<string, { role: "user" | "assistant" | "tool"; text: string }[]> = {
     "codex-demo": [
@@ -946,20 +944,10 @@ function injectMobileRemote(ws: WebSocketClient): void {
   // A reply to a finished turn: the first does not get there, to show the
   // card that says so; the retry is typed in.
   let replies = 0;
-  ws.replySession = (sessionId: string) => {
-    const ok = replies++ > 0;
-    setTimeout(() => ws.injectEvent("reply-result", {
-      type: "reply-result", sessionId, ok, reason: ok ? null : "the session has ended",
-    }), 400);
-    return true;
-  };
+  const after = <T,>(ms: number, value: T) => new Promise<T>((resolve) => setTimeout(() => resolve(value), ms));
+  queueApi.reply = () => after(400, replies++ > 0 ? null : "the session has ended");
   // A dialog answer from a card, typed in as the backend would.
-  ws.answerSession = (sessionId: string, key: string) => {
-    setTimeout(() => ws.injectEvent("answer-result", {
-      type: "answer-result", sessionId, key, ok: true, reason: null,
-    }), 300);
-    return true;
-  };
+  queueApi.answer = () => after(300, null);
   // File listing for the search screen, answered the same way.
   const files = () =>
     ws.injectEvent("file-list", {

@@ -101,6 +101,17 @@ describe("the quick-draw screen", () => {
     expect(screen.element.querySelector(".mobile-screen-header")!.textContent).toBe("[ queue ]");
   });
 
+  it("says in its header when what it shows may be out of date, and when it is current again", () => {
+    const { screen } = setup([perm, done]);
+    const header = () => screen.element.querySelector(".mobile-screen-header")!.textContent;
+    screen.setStatus("updating");
+    expect(header()).toBe("[ queue · 2 · updating ]");
+    screen.setStatus("offline");
+    expect(header()).toBe("[ queue · 2 · offline ]");
+    screen.setStatus(null);
+    expect(header()).toBe("[ queue · 2 ]");
+  });
+
   it("says how many are waiting", () => {
     const { screen } = setup([perm, done]);
     expect(screen.element.querySelector(".mobile-screen-header")!.textContent).toBe("[ queue · 2 ]");
@@ -539,12 +550,27 @@ describe("replying to a finished turn from the queue", () => {
     screen.setComposing(false);
     set([{ ...finished, attention: "working", attentionAt: 50 }, other]);
     expect(screen.replyTarget()).toEqual({ id: "f", name: "padarax" });
+    // The refused text goes back in the box, then the refusal is shown.
+    screen.setComposing(true);
     screen.replyFailed("f", "no answer from CADE");
     const card = screen.element.querySelector<HTMLElement>(".quick-draw-card")!;
     expect(card.dataset["session"]).toBe("f");
     expect(card.querySelector(".quick-draw-notice")!.textContent).toContain("no answer from CADE");
     expect(screen.replyTarget()).toEqual({ id: "f", name: "padarax" });
+    // Sent again from the box, which empties it; this time it gets there.
+    screen.replySending("f");
+    screen.setComposing(false);
+    expect(screen.replyTarget()).toEqual({ id: "f", name: "padarax" });
     screen.replied("f");
+    expect(screen.replyTarget()).toEqual({ id: "o", name: "airplai" });
+  });
+
+  it("does not hold a card for a refused reply once the box is emptied", () => {
+    const other = { ...done, id: "o", name: "airplai", attentionAt: 9 };
+    const { screen, set } = withTarget([finished, other], {});
+    screen.replySending("f");
+    screen.replyFailed("f", "the session has ended");
+    set([{ ...finished, attention: "working", attentionAt: 50 }, other]);
     expect(screen.replyTarget()).toEqual({ id: "o", name: "airplai" });
   });
 

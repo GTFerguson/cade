@@ -74,6 +74,9 @@ export interface QuickDrawCallbacks {
   requestMessages?: (id: string, before?: number) => boolean;
 }
 
+/** Why the sessions on show may be out of date. */
+export type QueueStatus = "updating" | "offline";
+
 /** One message from an agent's transcript, as the backend sends it. */
 export interface HistoryMessage {
   role: "user" | "assistant" | "tool";
@@ -157,6 +160,9 @@ export class QuickDrawScreen implements MobileScreen {
   private composing = false;
   /** The session on the card in hand as last drawn, for holding it once it stops waiting. */
   private hand: QueueCardSession | null = null;
+  /** Whether what shows may be out of date, said in the header; null when it is current. */
+  private status: QueueStatus | null = null;
+  private queueSize = 0;
   /** What the body last showed, less the waiting times, to skip redraws that change nothing. */
   private shownSignature: string | null = null;
   /** A reply on its way to a session, or one that did not get there and why. */
@@ -237,7 +243,10 @@ export class QuickDrawScreen implements MobileScreen {
     // send the text, or put a refused reply back, against another session.
     let handMark: string | null = null;
     const handId = this.hand?.id;
-    const replying = handId !== undefined && (this.composing || this.replyState.has(handId));
+    // A refused reply is held through its text, which goes back in the box:
+    // emptying the box lets the card go.
+    const replying =
+      handId !== undefined && (this.composing || this.replyState.get(handId)?.sending === true);
     if (replying && this.replyTo && this.hand && handId === this.replyTo.id) {
       const id = this.replyTo.id;
       const still = dealt.findIndex((c) => c.session.id === id && c.kind === "finished");
@@ -262,7 +271,8 @@ export class QuickDrawScreen implements MobileScreen {
     }
 
     const top = dealt[0];
-    this.header.textContent = queue.length > 0 ? `[ queue · ${queue.length} ]` : "[ queue ]";
+    this.queueSize = queue.length;
+    this.renderHeader();
     // Built aside and swapped in only if it differs from what shows: the queue
     // is refreshed many times a minute, and rebuilding unchanged rows would
     // drop a tap in progress and reset a scroll under the finger.
@@ -555,6 +565,21 @@ export class QuickDrawScreen implements MobileScreen {
     h.start = page.start;
     h.loading = false;
     this.render();
+  }
+
+  /**
+   * Say in the header that the sessions shown may be out of date: being
+   * fetched again ("updating", as when the phone wakes) or unreachable
+   * ("offline"). Null once a fresh list has been drawn.
+   */
+  setStatus(status: QueueStatus | null): void {
+    this.status = status;
+    this.renderHeader();
+  }
+
+  private renderHeader(): void {
+    const parts = ["queue", ...(this.queueSize > 0 ? [String(this.queueSize)] : []), ...(this.status ? [this.status] : [])];
+    this.header.textContent = `[ ${parts.join(" · ")} ]`;
   }
 
   /**
