@@ -44,7 +44,9 @@ describe("the quick-draw screen", () => {
     const { card } = setup([done, perm]);
     expect(card()!.dataset["session"]).toBe("p");
     expect(card()!.querySelector(".quick-draw-name")!.textContent).toBe("Work cade");
-    expect(card()!.querySelector(".quick-draw-what")!.textContent).toMatch(/^wants permission/);
+    const status = card()!.querySelector<HTMLElement>(".quick-draw-status")!;
+    expect(status.textContent).toBe("!");
+    expect(status.getAttribute("aria-label")).toBe("wants permission");
     expect(card()!.querySelector(".quick-draw-message")!.textContent).toContain("use Bash");
   });
 
@@ -110,6 +112,20 @@ describe("the quick-draw screen", () => {
     expect(header()).toBe("[ queue · 2 · offline ]");
     screen.setStatus(null);
     expect(header()).toBe("[ queue · 2 ]");
+  });
+
+  it("leads each row with the tab's status glyph, then the group and name, with only the wait's age at the right", () => {
+    vi.setSystemTime(new Date(70_000));
+    const { screen } = setup([{ ...perm, attentionAt: 10 }, { ...done, attentionAt: 40 }]);
+    const row = screen.element.querySelector<HTMLElement>('.quick-draw-waiting[data-session="d"]')!;
+    const parts = [...row.querySelector(".quick-draw-who")!.children].map((c) => c.className);
+    expect(parts).toEqual(["quick-draw-status", "quick-draw-name", "quick-draw-what"]);
+    expect(row.querySelector(".quick-draw-status")!.textContent).toBe("\u2713");
+    expect(row.querySelector(".quick-draw-status")!.getAttribute("data-state")).toBe("idle");
+    expect(row.querySelector(".quick-draw-what")!.textContent).toBe("30s");
+    const card = screen.element.querySelector(".quick-draw-card")!;
+    expect(card.querySelector(".quick-draw-status")!.getAttribute("data-state")).toBe("input");
+    expect(card.querySelector(".quick-draw-what")!.textContent).toBe("1m");
   });
 
   it("says how many are waiting", () => {
@@ -599,9 +615,9 @@ describe("the queue as the phone's home", () => {
     const quiet: QueueCardSession = { id: "q", name: "airplai", attention: null };
     const { screen, onGoTo } = setup([busy, quiet]);
     const rows = [...screen.element.querySelectorAll<HTMLElement>(".quick-draw-session")];
-    expect(rows.map((r) => [r.dataset["session"], r.querySelector(".quick-draw-what")!.textContent])).toEqual([
-      ["b", "working"],
-      ["q", "quiet"],
+    expect(rows.map((r) => [r.dataset["session"], r.querySelector(".quick-draw-status")!.textContent])).toEqual([
+      ["b", "\u25cf"],
+      ["q", "\u00b7"],
     ]);
     rows[1]!.click();
     expect(onGoTo).toHaveBeenCalledWith("q");

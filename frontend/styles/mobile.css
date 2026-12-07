@@ -1009,14 +1009,39 @@
 .mobile-quick-draw .quick-draw-who {
   display: flex;
   align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
+  gap: 8px;
   font-size: 13px;
   color: var(--text-primary);
   min-width: 0;
 }
 
+/* The tab's status glyph and colours (STATUS_DISPLAY, layout/tabs.css), so
+   a row reads the same as the tab it stands for. */
+.mobile-quick-draw .quick-draw-status {
+  flex-shrink: 0;
+  width: 10px;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.mobile-quick-draw .quick-draw-status[data-state="input"] {
+  color: var(--accent-orange);
+  font-weight: 700;
+}
+
+.mobile-quick-draw .quick-draw-status[data-state="idle"] {
+  color: var(--accent-cyan);
+}
+
+.mobile-quick-draw .quick-draw-status[data-state="working"] {
+  color: var(--accent-blue);
+}
+
 .mobile-quick-draw .quick-draw-name {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1026,15 +1051,10 @@
   font-weight: 700;
 }
 
-/* The same orange and cyan as the waiting and finished dots. */
 .mobile-quick-draw .quick-draw-what {
   flex-shrink: 0;
   font-size: 11px;
-  color: var(--accent-orange);
-}
-
-.mobile-quick-draw [data-kind="finished"] .quick-draw-what {
-  color: var(--accent-cyan);
+  color: var(--text-muted);
 }
 
 /* What the agent wants is the one thing to read, so it is the largest. */
@@ -1063,15 +1083,6 @@
   font-size: 13px;
   line-height: 1.55;
   white-space: pre-wrap;
-}
-
-/* On the home screen with nothing waiting: sessions to open, quietly. */
-.mobile-quick-draw .quick-draw-session .quick-draw-what[data-state="working"] {
-  color: var(--accent-blue);
-}
-
-.mobile-quick-draw .quick-draw-session .quick-draw-what[data-state="quiet"] {
-  color: var(--text-muted);
 }
 
 .mobile-quick-draw .quick-draw-current.quick-draw-empty {
@@ -1120,6 +1131,7 @@
 }
 
 .mobile-quick-draw .option.selected .quick-draw-key,
+.mobile-quick-draw .option.selected .quick-draw-status,
 .mobile-quick-draw .option.selected .quick-draw-what,
 .mobile-quick-draw .option.selected .quick-draw-name,
 .mobile-quick-draw .option.selected .quick-draw-waiting-message {

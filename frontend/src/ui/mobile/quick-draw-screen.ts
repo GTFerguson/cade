@@ -15,6 +15,7 @@
  */
 
 import { MenuNav, escapeHtml } from "@core/ui/menu-nav";
+import { STATUS_DISPLAY } from "../../tabs/tab-bar";
 import type { AttentionKind, AttentionState } from "../../types";
 import type { MobileScreen } from "./screen-manager";
 import { setupSwipeBack } from "./swipe-back";
@@ -129,6 +130,27 @@ const KIND_SAYS: Record<CardKind, string> = {
   question: "has a question",
   finished: "finished its turn",
 };
+
+/** One row's first line: status glyph, group and name, then `right` (already escaped HTML). */
+function whoLine(
+  session: QueueCardSession,
+  state: keyof typeof STATUS_DISPLAY,
+  says: string,
+  right: string,
+): HTMLElement {
+  const line = document.createElement("div");
+  line.className = "quick-draw-who";
+  line.innerHTML =
+    `<span class="quick-draw-status" data-state="${state}" title="${escapeHtml(says)}" aria-label="${escapeHtml(says)}">` +
+    `${STATUS_DISPLAY[state].glyph}</span>` +
+    `<span class="quick-draw-name">` +
+    (session.group
+      ? `<span class="quick-draw-group" style="color: ${escapeHtml(session.groupColour ?? "inherit")}">${escapeHtml(session.group)}</span> `
+      : "") +
+    `${escapeHtml(session.name)}</span>` +
+    `<span class="quick-draw-what">${right}</span>`;
+  return line;
+}
 
 /** A card is put aside for one wait only: the same session waiting again comes back. */
 const waitKey = (s: QueueCardSession) => `${s.id}@${s.attentionAt ?? 0}`;
@@ -360,21 +382,20 @@ export class QuickDrawScreen implements MobileScreen {
     }
   }
 
-  /** Name and workspace at the left; the kind of wait, how long, and any mark at the right. */
+  /**
+   * The tab's status glyph, then group and name, which get the width; how
+   * long it has waited and any mark at the right. The kind of wait is the
+   * glyph's label rather than words beside it.
+   */
   private headerLine(session: QueueCardSession, kind: CardKind, now: number, mark: string | null): HTMLElement {
-    const line = document.createElement("div");
-    line.className = "quick-draw-who";
     const waited = session.attentionAt ? relativeTime(session.attentionAt * 1000, now) : "";
-    line.innerHTML =
-      `<span class="quick-draw-name">` +
-      (session.group
-        ? `<span class="quick-draw-group" style="color: ${escapeHtml(session.groupColour ?? "inherit")}">${escapeHtml(session.group)}</span> `
-        : "") +
-      `${escapeHtml(session.name)}</span>` +
-      `<span class="quick-draw-what">` +
-      (mark ? `<span class="quick-draw-mark" data-mark="${mark}">${mark}</span> · ` : "") +
-      `${KIND_SAYS[kind]}${waited ? ` · <span class="quick-draw-age">${waited}</span>` : ""}</span>`;
-    return line;
+    return whoLine(
+      session,
+      kind === "finished" ? "idle" : "input",
+      KIND_SAYS[kind],
+      (mark ? `<span class="quick-draw-mark" data-mark="${mark}">${mark}</span>${waited ? " · " : ""}` : "") +
+        (waited ? `<span class="quick-draw-age">${waited}</span>` : ""),
+    );
   }
 
   /**
@@ -388,14 +409,9 @@ export class QuickDrawScreen implements MobileScreen {
         this.callbacks.onGoTo(session.id),
       );
       el.dataset["session"] = session.id;
-      el.innerHTML =
-        `<div class="quick-draw-who"><span class="quick-draw-name">` +
-        (session.group
-          ? `<span class="quick-draw-group" style="color: ${escapeHtml(session.groupColour ?? "inherit")}">${escapeHtml(session.group)}</span> `
-          : "") +
-        `${escapeHtml(session.name)}</span>` +
-        `<span class="quick-draw-what" data-state="${session.attention === "working" ? "working" : "quiet"}">` +
-        `${session.attention === "working" ? "working" : "quiet"}</span></div>`;
+      el.innerHTML = "";
+      const working = session.attention === "working";
+      el.appendChild(whoLine(session, working ? "working" : "none", working ? "working" : "quiet", ""));
     }
     const card = document.createElement("div");
     card.className = "quick-draw-current quick-draw-empty";
