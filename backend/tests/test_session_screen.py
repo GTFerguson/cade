@@ -13,7 +13,6 @@ from backend.terminal.reply import answer_session, dialog_offers
 from backend.terminal.screen import attach_screens
 from backend.terminal.session_listing import describe_sessions
 from backend.terminal.sessions import PTYSession, SessionRegistry
-from backend.tests.test_attention import api_client  # noqa: F401
 from backend.tests.test_multi_client_attach import make_pty
 
 # A permission dialog as Claude Code 2.1 draws it, with the cursor parked

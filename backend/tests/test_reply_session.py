@@ -10,7 +10,6 @@ from backend.protocol import SessionKey
 from backend.terminal.attention import IDLE, apply_attention
 from backend.terminal.reply import BracketedPasteWatch, reply_input, reply_to_session
 from backend.terminal.sessions import PTYSession
-from backend.tests.test_attention import api_client  # noqa: F401
 from backend.tests.test_multi_client_attach import make_pty
 
 

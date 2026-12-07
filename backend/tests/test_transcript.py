@@ -6,8 +6,6 @@ import json
 from pathlib import Path
 from unittest.mock import patch
 
-import pytest
-
 from backend.terminal.sessions import PTYSession
 from backend.terminal.transcript import (
     MAX_MESSAGE_TEXT,
@@ -18,7 +16,6 @@ from backend.terminal.transcript import (
     read_messages,
     session_transcript,
 )
-from backend.tests.test_attention import api_client  # noqa: F401
 
 
 def jl(*entries: dict) -> list[str]:

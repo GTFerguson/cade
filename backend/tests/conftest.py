@@ -82,3 +82,32 @@ def mock_wsl_path() -> Path:
 def mock_native_path() -> Path:
     """Return a mock native Linux path."""
     return Path("/home/testuser/project")
+
+
+@pytest.fixture
+def api_client(temp_dir: Path):
+    """The HTTP app on a fresh session registry: (TestClient, registry)."""
+    from unittest.mock import AsyncMock, patch
+
+    from fastapi.testclient import TestClient
+
+    from backend.config import Config, set_config
+    from backend.main import create_app
+    from backend.push import PushService, set_push_service
+    from backend.terminal.sessions import SessionRegistry, set_registry
+
+    config = Config(
+        port=0, host="127.0.0.1", working_dir=temp_dir, shell_command="bash",
+        auto_start_claude=False, auto_open_browser=False, dummy_mode=True,
+    )
+    set_config(config)
+    registry = SessionRegistry()
+    set_registry(registry)
+    set_push_service(PushService(temp_dir / "push"))
+    with patch("backend.main.unify_sessions"), patch(
+        "backend.main._check_wsl_health_async", new_callable=AsyncMock
+    ):
+        app = create_app(config)
+        yield TestClient(app), registry
+    set_registry(SessionRegistry())
+    set_push_service(None)

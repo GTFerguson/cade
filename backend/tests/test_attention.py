@@ -8,12 +8,8 @@ from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from fastapi.testclient import TestClient
 
-from backend.config import Config, set_config
-from backend.main import create_app
 from backend.protocol import MessageType, SessionKey
-from backend.push import PushService, set_push_service
 from backend.terminal.attention import (
     IDLE,
     NEEDS_INPUT,
@@ -35,7 +31,7 @@ from backend.terminal.attention import (
     resolve_session,
     title_transition,
 )
-from backend.terminal.sessions import PTYSession, SessionRegistry, set_registry
+from backend.terminal.sessions import PTYSession
 from backend.tests.test_multi_client_attach import attach_handler, make_pty, sent
 
 
@@ -450,25 +446,6 @@ class TestHandler:
         assert frame["attention"] == IDLE
         assert frame["message"] == "done"
         await h._cleanup()
-
-
-@pytest.fixture
-def api_client(temp_dir: Path):
-    config = Config(
-        port=0, host="127.0.0.1", working_dir=temp_dir, shell_command="bash",
-        auto_start_claude=False, auto_open_browser=False, dummy_mode=True,
-    )
-    set_config(config)
-    registry = SessionRegistry()
-    set_registry(registry)
-    set_push_service(PushService(temp_dir / "push"))
-    with patch("backend.main.unify_sessions"), patch(
-        "backend.main._check_wsl_health_async", new_callable=AsyncMock
-    ):
-        app = create_app(config)
-        yield TestClient(app), registry
-    set_registry(SessionRegistry())
-    set_push_service(None)
 
 
 class TestRoute:
