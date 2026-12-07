@@ -657,6 +657,14 @@ export class TerminalManager implements Component {
    * Send a composed prompt: one bracketed paste so the agent treats a
    * multi-line prompt as a block, then Enter to submit it.
    */
+  /**
+   * Whether a composed prompt goes to the session's agent terminal: not an
+   * orchestrator agent's pane, and not the manual shell.
+   */
+  composesToAgent(): boolean {
+    return this.agentManager?.getActiveAgentId() == null && this.activeTerminal === SessionKey.CLAUDE;
+  }
+
   sendComposed(text: string): void {
     if (this.agentManager?.getActiveAgentId() != null) {
       this.agentManager.sendInput(text + "\r");

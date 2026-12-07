@@ -1581,6 +1581,11 @@ class App {
         const active = this.tabManager.getActiveTab();
         active?.context?.getTerminalManager()?.sendComposed(text);
       },
+      // A tab's id is its session's id (set-project sends it as sessionId).
+      agentSessionForComposer: () => {
+        const active = this.tabManager.getActiveTab();
+        return active?.context?.getTerminalManager()?.composesToAgent() ? active.id : null;
+      },
       setKeyboardOpen: (open) => {
         const active = this.tabManager.getActiveTab();
         active?.context?.getTerminalManager()?.setKeyboardOpen(open);

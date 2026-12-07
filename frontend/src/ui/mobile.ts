@@ -65,6 +65,11 @@ export interface MobileUICallbacks {
   /** Close the active tab; its session keeps running on the backend. */
   onCloseActiveTab: () => void;
   getActiveWs: () => WebSocketClient;
+  /**
+   * The session whose agent terminal the composer types into, or null when
+   * it types into something else (the manual shell, an orchestrator agent).
+   */
+  agentSessionForComposer?: () => string | null;
   onTheme: () => void;
   getCurrentThemeName: () => string;
   /** Active tab's `.dashboard-full-container`, or null if none. */
@@ -494,7 +499,22 @@ export class MobileUI implements Component {
       else this.toolbar?.restoreComposer(text);
       return;
     }
-    this.callbacks.sendComposed(text);
+    // A prompt for the agent goes the way a queue reply does: the backend
+    // brackets the paste by what the program asked for over its whole life.
+    // Pasted through this phone's terminal, it was bracketed only if the
+    // switch was in the output replayed here, and Codex took the Enter that
+    // follows an unbracketed paste as part of the paste: the prompt sat
+    // unsent in its input box (7 December 2026).
+    const sessionId = this.callbacks.agentSessionForComposer?.() ?? null;
+    if (sessionId === null) {
+      this.callbacks.sendComposed(text);
+      return;
+    }
+    void queueApi.reply(sessionId, text).then((reason) => {
+      if (reason === null) return;
+      this.toolbar?.restoreComposer(text);
+      this.callbacks.getActiveWs().sendDiagnostic("prompt-not-sent", `session ${sessionId}: ${reason}`);
+    });
   }
 
   /**
