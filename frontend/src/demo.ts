@@ -933,7 +933,7 @@ function injectMobileRemote(ws: WebSocketClient): void {
       { role: "tool", text: "Which should run the rebuild?" },
     ],
   };
-  ws.requestSessionMessages = (sessionId: string) => {
+  queueApi.messages = (sessionId: string) => {
     const messages =
       talk[sessionId] ?? [
         { role: "user" as const, text: "fix the flaky reconnect test" },
@@ -942,10 +942,7 @@ function injectMobileRemote(ws: WebSocketClient): void {
         { role: "assistant" as const, text: "The close is asynchronous; I'll detach the handlers before closing." },
         { role: "tool" as const, text: "Bash: npx vitest run ws-client" },
       ];
-    setTimeout(() => ws.injectEvent("session-messages", {
-      type: "session-messages", sessionId, messages, start: 0, total: messages.length, attentionAt: 0,
-    }), 150);
-    return true;
+    return after(150, { sessionId, messages, start: 0, total: messages.length });
   };
   // A reply to a finished turn: the first does not get there, to show the
   // card that says so; the retry is typed in.

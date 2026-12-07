@@ -25,7 +25,6 @@ class MessageType:
     PING = "ping"  # Liveness probe: { type, t?: number } — answered with PONG carrying the same t
     REPAINT = "repaint"  # Ask the TUI in a terminal to redraw itself: { type, sessionKey?: str }
     LIST_SESSIONS = "list-sessions"  # Request live PTY sessions on this backend: { type }
-    GET_SESSION_MESSAGES = "get-session-messages"  # Recent messages from a session's agent transcript: { type, sessionId, before?, limit? }
     LIST_FILES = "list-files"  # Flat project file list for search: { type, root?: str }
     GET_FILE_DIFF = "get-file-diff"  # Git diff of one file against HEAD: { type, path: str, root?: str }
     GET_LATEST_PLAN = "get-latest-plan"  # Request most recent plan file: { type }
@@ -44,7 +43,6 @@ class MessageType:
     PONG = "pong"  # Liveness reply: { type, t?: number }
     PTY_SIZE = "pty-size"  # The PTY's current size and owner: { type, sessionKey, cols, rows, controller: str | None }
     SESSION_LIST = "session-list"  # Live sessions on this backend: { type, sessions: list[dict] }
-    SESSION_MESSAGES = "session-messages"  # { type, sessionId, messages: [{role, text}], start, total, attentionAt }
     GROUP_CHANGED = "group-changed"  # The session moved tab group: { type, sessionId, group: str | None }
     SESSION_CONTEXT = "session-context"  # Working tree of the session's project: { type, sessionId, context: {branch,uncommitted,unpushed,handoff}|None }
     SESSION_PR = "session-pr"  # Pull request of the session's branch: { type, sessionId, pr: {number,title,url,draft,checks,review,conflicts}|None }

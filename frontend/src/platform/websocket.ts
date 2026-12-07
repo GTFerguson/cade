@@ -36,7 +36,6 @@ import type {
   SessionContextMessage,
   GroupChangedMessage,
   SessionListMessage,
-  SessionMessagesMessage,
   FileChangesMessage,
   FileChildrenMessage,
   FileContentMessage,
@@ -119,7 +118,6 @@ interface WebSocketEvents {
   "pty-size": PtySizeMessage;
   pong: PongMessage;
   "session-list": SessionListMessage;
-  "session-messages": SessionMessagesMessage;
   "session-attention": SessionAttentionMessage;
   "session-pr": SessionPrMessage;
   "session-context": SessionContextMessage;
@@ -961,17 +959,6 @@ export class WebSocketClient extends BaseWSClient {
       path,
       ...(root !== undefined && { root }),
     });
-  }
-
-  /**
-   * Ask for a page of a session's recent messages; answered by
-   * `session-messages`. False when not connected, so the caller asks again
-   * later instead of waiting for an answer that will not come.
-   */
-  requestSessionMessages(sessionId: string, before?: number): boolean {
-    if (!this.isConnected()) return false;
-    this.send({ type: MessageType.GET_SESSION_MESSAGES, sessionId, ...(before !== undefined && { before }) });
-    return true;
   }
 
   /** Fetch the live sessions on this backend over HTTP, for callers without a socket. */

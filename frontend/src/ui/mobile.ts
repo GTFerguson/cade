@@ -339,9 +339,6 @@ export class MobileUI implements Component {
     ws.on("dashboard-config", flagDashboard);
     ws.on("dashboard-data", flagDashboard);
 
-    ws.on("session-messages", (message) => {
-      this.activeQueue?.setMessages(message);
-    });
 
   }
 
@@ -593,36 +590,78 @@ export class MobileUI implements Component {
     this.openQueue();
   }
 
+  /** The queue, the phone's home: every session that wants the user, one card at a time. */
   private openQueue(): void {
-    const queue = new QuickDrawScreen({
-      getSessions: () => this.queueSessions(),
-      onGoTo: (id) => {
-        this.screenManager.popToRoot();
-        this.activeViewer = null;
-        this.activeMenu = null;
-        this.activeQueue = null;
-        if (this.callbacks.getOpenTabIds().includes(id)) {
-          this.callbacks.onSwitchTab(id);
-        } else {
-          const session = this.liveSessions.find((s) => s.id === id);
-          if (session) this.callbacks.onAdoptSession(session);
-        }
-        this.focusTerminal();
-      },
-      onAnswer: (id, key, label) => this.answerFromQueue(queue, id, key, label),
-      requestMessages: (id, before) => this.callbacks.getActiveWs().requestSessionMessages(id, before),
-      onReplyTarget: (target) => {
-        this.toolbar?.setPlaceholder(target ? `reply to ${target.name}…` : DEFAULT_PLACEHOLDER);
-        this.fitToolbar();
-      },
+    const queue: QuickDrawScreen = new QuickDrawScreen({
+      ...this.cardCallbacks(() => queue),
+      onGoTo: (id) => this.openSession(id),
       onBack: () => {
         this.screenManager.pop();
         this.activeQueue = null;
       },
-      requestRefresh: () => this.requestSessions(),
     });
     this.activeQueue = queue;
     this.screenManager.push(queue);
+  }
+
+  /**
+   * One session as its conversation, drawn from the agent's transcript
+   * rather than its terminal, which redraws too much to follow on a phone.
+   * It sits over the queue; [queue] goes back to it, and [terminal] opens
+   * the raw terminal for what the conversation does not cover.
+   */
+  private openSession(id: string): void {
+    const parent = this.activeQueue;
+    const view: QuickDrawScreen = new QuickDrawScreen(
+      {
+        ...this.cardCallbacks(() => view),
+        onGoTo: () => undefined,
+        onTerminal: (sessionId) => this.openTerminal(sessionId),
+        onBack: () => {
+          this.screenManager.pop();
+          this.activeQueue = parent;
+          this.fitToolbar();
+        },
+      },
+      { focus: id },
+    );
+    this.activeQueue = view;
+    this.screenManager.push(view);
+  }
+
+  /** What the queue and a session's conversation share: data, answers, replies and history. */
+  private cardCallbacks(screen: () => QuickDrawScreen) {
+    return {
+      getSessions: () => this.queueSessions(),
+      onAnswer: (id: string, key: string, label: string) => this.answerFromQueue(screen(), id, key, label),
+      requestMessages: (id: string, before?: number) => {
+        void queueApi.messages(id, before).then((page) => {
+          if (page) screen().setMessages(page);
+          else screen().messagesFailed(id);
+        });
+        return true;
+      },
+      onReplyTarget: (target: { id: string; name: string } | null) => {
+        this.toolbar?.setPlaceholder(target ? `reply to ${target.name}…` : DEFAULT_PLACEHOLDER);
+        this.fitToolbar();
+      },
+      requestRefresh: () => this.requestSessions(),
+    };
+  }
+
+  /** The session's raw terminal: its tab here, opened onto it if there is none. */
+  private openTerminal(id: string): void {
+    this.screenManager.popToRoot();
+    this.activeViewer = null;
+    this.activeMenu = null;
+    this.activeQueue = null;
+    if (this.callbacks.getOpenTabIds().includes(id)) {
+      this.callbacks.onSwitchTab(id);
+    } else {
+      const session = this.liveSessions.find((s) => s.id === id);
+      if (session) this.callbacks.onAdoptSession(session);
+    }
+    this.focusTerminal();
   }
 
   /** Push a viewer for `path` (or an empty one) and request its content. */

@@ -8,8 +8,7 @@ from unittest.mock import patch
 
 import pytest
 
-from backend.protocol import MessageType, SessionKey
-from backend.terminal.sessions import PTYSession, SessionRegistry, get_registry, set_registry
+from backend.terminal.sessions import PTYSession
 from backend.terminal.transcript import (
     MAX_MESSAGE_TEXT,
     find_codex_rollout,
@@ -19,7 +18,7 @@ from backend.terminal.transcript import (
     read_messages,
     session_transcript,
 )
-from backend.tests.test_multi_client_attach import attach_handler, make_pty, sent
+from backend.tests.test_attention import api_client  # noqa: F401
 
 
 def jl(*entries: dict) -> list[str]:
@@ -121,45 +120,37 @@ class TestRead:
         assert session_transcript(s) == (tmp_path / "t.jsonl", "claude-code")
 
 
-class TestMessages:
-    @pytest.mark.asyncio
-    async def test_sends_the_latest_page_of_a_sessions_messages(self, temp_dir: Path):
-        previous = get_registry()
-        registry = SessionRegistry()
-        set_registry(registry)
-        try:
-            f = temp_dir / "t.jsonl"
-            f.write_text("\n".join(CLAUDE) + "\n")
-            other = PTYSession(id="other", project_path=temp_dir)
-            other.transcript_path = str(f)
-            registry._sessions["other"] = other
-            mine = PTYSession(id="mine", project_path=temp_dir)
-            mine.add_terminal(SessionKey.CLAUDE, make_pty())
-            handler = attach_handler(mine, temp_dir)
+class TestMessagesEndpoint:
+    def test_the_latest_page_of_any_sessions_messages(self, api_client, temp_dir: Path):
+        client, registry = api_client
+        f = temp_dir / "t.jsonl"
+        f.write_text("\n".join(CLAUDE) + "\n")
+        other = PTYSession(id="other", project_path=temp_dir)
+        other.transcript_path = str(f)
+        registry._sessions["other"] = other
 
-            await handler._handle_message(
-                {"type": MessageType.GET_SESSION_MESSAGES, "sessionId": "other", "limit": 2}
-            )
+        reply = client.get("/api/sessions/other/messages?limit=2").json()
 
-            reply = sent(handler._ws, MessageType.SESSION_MESSAGES)[-1]
-            assert reply["sessionId"] == "other"
-            assert reply["total"] == 4 and reply["start"] == 2
-            assert [m["text"] for m in reply["messages"]] == ["Bash: npx vitest run ws-client", "Red or blue?"]
-        finally:
-            set_registry(previous)
+        assert reply["sessionId"] == "other"
+        assert reply["total"] == 4 and reply["start"] == 2
+        assert [m["text"] for m in reply["messages"]] == ["Bash: npx vitest run ws-client", "Red or blue?"]
 
-    @pytest.mark.asyncio
-    async def test_a_session_without_a_known_transcript_has_no_messages(self, temp_dir: Path):
-        previous = get_registry()
-        registry = SessionRegistry()
-        set_registry(registry)
-        try:
-            s = PTYSession(id="s", project_path=temp_dir)
-            s.add_terminal(SessionKey.CLAUDE, make_pty())
-            registry._sessions["s"] = s
-            handler = attach_handler(s, temp_dir)
-            await handler._handle_message({"type": MessageType.GET_SESSION_MESSAGES, "sessionId": "s"})
-            reply = sent(handler._ws, MessageType.SESSION_MESSAGES)[-1]
-            assert reply["messages"] == [] and reply["total"] == 0
-        finally:
-            set_registry(previous)
+    def test_the_page_before_an_index(self, api_client, temp_dir: Path):
+        client, registry = api_client
+        f = temp_dir / "t.jsonl"
+        f.write_text("\n".join(CLAUDE) + "\n")
+        s = PTYSession(id="s", project_path=temp_dir)
+        s.transcript_path = str(f)
+        registry._sessions["s"] = s
+        reply = client.get("/api/sessions/s/messages?before=2&limit=2").json()
+        assert reply["start"] == 0 and len(reply["messages"]) == 2
+
+    def test_a_session_without_a_known_transcript_has_no_messages(self, api_client, temp_dir: Path):
+        client, registry = api_client
+        registry._sessions["s"] = PTYSession(id="s", project_path=temp_dir)
+        reply = client.get("/api/sessions/s/messages").json()
+        assert reply["messages"] == [] and reply["total"] == 0
+
+    def test_an_unknown_session_is_404(self, api_client):
+        client, _ = api_client
+        assert client.get("/api/sessions/nope/messages").status_code == 404

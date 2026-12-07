@@ -41,8 +41,6 @@ export const MessageType = {
   PING: "ping",
   REPAINT: "repaint",
   LIST_SESSIONS: "list-sessions",
-  GET_SESSION_MESSAGES: "get-session-messages",
-  SESSION_MESSAGES: "session-messages",
   LIST_FILES: "list-files",
   GET_FILE_DIFF: "get-file-diff",
 

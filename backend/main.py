@@ -960,6 +960,49 @@ def create_app(config: Config | None = None) -> FastAPI:
     # sockets: a phone's sockets die while it sleeps and take seconds to come
     # back once it wakes, and a request made then would wait on them.
 
+    @app.get("/api/sessions/{session_id}/messages")
+    async def session_messages(
+        session_id: str,
+        before: int | None = None,
+        limit: int | None = None,
+        cade_session: str | None = Cookie(default=None),
+    ) -> JSONResponse:
+        """A page of a session's conversation from its agent's transcript, oldest first.
+
+        Ends just before index `before`, or at the latest message.
+        """
+        import asyncio
+
+        from backend.terminal.sessions import get_registry
+        from backend.terminal.transcript import (
+            DEFAULT_PAGE,
+            page,
+            read_messages,
+            session_transcript,
+        )
+
+        cfg = get_config()
+        if cfg.auth_enabled and not validate_session_cookie(cade_session or "", cfg):
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        session = get_registry().get(session_id)
+        if session is None:
+            return JSONResponse({"error": "No such session"}, status_code=404)
+        where = session_transcript(session)
+        # Reading a long transcript is file work; keep it off the event loop.
+        messages = await asyncio.to_thread(read_messages, *where) if where else []
+        start, chunk = page(
+            messages,
+            before,
+            limit if limit is not None and 0 < limit <= 200 else DEFAULT_PAGE,
+        )
+        return JSONResponse({
+            "sessionId": session.id,
+            "messages": [m.to_dict() for m in chunk],
+            "start": start,
+            "total": len(messages),
+            "attentionAt": session.attention_at,
+        })
+
     @app.post("/api/sessions/{session_id}/reply")
     async def reply_session(
         session_id: str,

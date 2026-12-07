@@ -25,6 +25,7 @@ import { relativeTime } from "./recent-files";
 import {
   answerText,
   answerTone,
+  cardKind,
   drawQueue,
   promptCommand,
   promptOptions,
@@ -66,13 +67,16 @@ export interface QuickDrawCallbacks {
    */
   onAnswer: (id: string, key: string, label: string) => void;
   onBack: () => void;
+  /** Open the session's raw terminal: the escape hatch from the conversation view. */
+  onTerminal?: (id: string) => void;
   /** Ask for fresh sessions; called on a timer while the screen shows. */
   requestRefresh: () => void;
   /** The card in hand changed: the session a typed reply would go to, or null. */
   onReplyTarget?: (target: { id: string; name: string } | null) => void;
   /**
    * Ask for a page of a session's recent messages; the reply comes to
-   * `setMessages`. False when the request could not be sent.
+   * `setMessages`, a failure to `messagesFailed`. False when the request
+   * could not be sent.
    */
   requestMessages?: (id: string, before?: number) => boolean;
 }
@@ -94,13 +98,25 @@ export interface MessagesPage {
   total: number;
 }
 
-/** What the card has of a session's conversation, for one wait. */
+/** What the card has of a session's conversation: for one wait on the queue, for good on a session. */
 interface History {
   key: string;
   start: number;
   messages: HistoryMessage[];
   loading: boolean;
+  /** A request for the latest page is on its way, and when the last one went. */
+  refreshing: boolean;
+  fetchedAt: number;
 }
+
+/** What a card shows: a kind of wait, or "open" for a session opened while it waits on nothing. */
+type ShownKind = CardKind | "open";
+
+/**
+ * How often a session opened on its own asks for its latest messages, so
+ * the conversation follows the agent as it works.
+ */
+export const FOCUS_REFRESH_MS = 3000;
 
 /** How near the top of the history a scroll asks for the earlier page. */
 const LOAD_EARLIER_PX = 40;
@@ -132,6 +148,14 @@ const KIND_SAYS: Record<CardKind, string> = {
   question: "has a question",
   finished: "finished its turn",
 };
+
+/** The tab glyph and its label for what a card shows. */
+function shownState(session: QueueCardSession, kind: ShownKind): { state: keyof typeof STATUS_DISPLAY; says: string } {
+  if (kind === "open") {
+    return session.attention === "working" ? { state: "working", says: "working" } : { state: "none", says: "quiet" };
+  }
+  return { state: kind === "finished" ? "idle" : "input", says: KIND_SAYS[kind] };
+}
 
 let markdown: MarkdownRenderer | null = null;
 
@@ -220,7 +244,18 @@ export class QuickDrawScreen implements MobileScreen {
   private boundKeyHandler: ((e: KeyboardEvent) => void) | null = null;
   private refreshTimer: ReturnType<typeof setInterval> | null = null;
 
-  constructor(private callbacks: QuickDrawCallbacks) {
+  /** The one session this screen shows, when it was opened on a session rather than as the queue. */
+  private readonly focus: string | null;
+
+  /**
+   * As the queue, or with `focus`, as one session's conversation: its card
+   * whatever it is doing, kept current, with [terminal] and [queue] under it.
+   */
+  constructor(
+    private callbacks: QuickDrawCallbacks,
+    options: { focus?: string } = {},
+  ) {
+    this.focus = options.focus ?? null;
     this.element = document.createElement("div");
     this.element.className = "mobile-screen mobile-quick-draw";
 
@@ -247,6 +282,10 @@ export class QuickDrawScreen implements MobileScreen {
     const scroller = this.body.querySelector<HTMLElement>(".quick-draw-scroll");
     if (scroller && this.shownKey) {
       this.historyScroll = { key: this.shownKey, fromBottom: scroller.scrollHeight - scroller.scrollTop };
+    }
+    if (this.focus !== null) {
+      this.renderFocused(this.focus);
+      return;
     }
     const live = new Set(drawQueue(this.callbacks.getSessions()).map((c) => waitKey(c.session)));
     // Forget cards whose wait is over, so the sets cannot grow.
@@ -312,35 +351,84 @@ export class QuickDrawScreen implements MobileScreen {
     const top = dealt[0];
     this.queueSize = queue.length;
     this.renderHeader();
-    // Built aside and swapped in only if it differs from what shows: the queue
-    // is refreshed many times a minute, and rebuilding unchanged rows would
-    // drop a tap in progress and reset a scroll under the finger.
+    this.paint(top ? waitKey(top.session) : null, (now) => {
+      // The waiting sessions' bars sit at the top, the next one nearest the
+      // card in hand, which fills the rest: its conversation scrolls, and
+      // what to read and press stays together at the bottom.
+      const stack = document.createElement("div");
+      stack.className = "quick-draw-stack";
+      this.body.appendChild(stack);
+      const upcoming = [...dealt.slice(1), ...skipped];
+      for (const c of [...upcoming].reverse()) {
+        this.renderWaiting(stack, c.session, c.kind, this.skipped.has(waitKey(c.session)), now);
+      }
+      if (top) this.renderCard(top.session, top.kind, now, handMark);
+      else this.renderEmpty(stack, skipped.length);
+    });
+    this.hand = top?.session ?? null;
+
+    // Only a finished turn takes typed text: on a dialog, letters are the
+    // dialog's own shortcuts ("y" approves in Codex), so it keeps its buttons.
+    // The backend types the reply in, so no tab on the session is needed.
+    this.setReplyTo(top && top.kind === "finished" ? top.session : null);
+  }
+
+  /**
+   * One session, whatever it is doing. It stays on screen as the session
+   * moves between working, waiting and finished, and when it has ended, so
+   * the place in the conversation is not lost.
+   */
+  private renderFocused(id: string): void {
+    const live = this.callbacks.getSessions().find((s) => s.id === id) ?? null;
+    const session = live ?? this.hand;
+    const kind: ShownKind = live ? (cardKind(live) ?? "open") : "open";
+    if (session) {
+      for (const key of this.answered) if (key !== waitKey(session)) this.answered.delete(key);
+    }
+    this.queueSize = 0;
+    this.renderHeader();
+    this.paint(session ? waitKey(session) : null, (now) => {
+      if (session) {
+        this.renderCard(session, kind, now, live ? null : "ended");
+      } else {
+        const gone = document.createElement("div");
+        gone.className = "quick-draw-current quick-draw-empty";
+        gone.textContent = "session ended";
+        this.body.appendChild(gone);
+      }
+    });
+    this.hand = session;
+    // A prompt can be typed whenever no dialog is up; while the agent works,
+    // the agent takes it as its next one.
+    this.setReplyTo(live && (kind === "finished" || kind === "open") ? live : null);
+  }
+
+  private setReplyTo(session: QueueCardSession | null): void {
+    const target = session ? { id: session.id, name: session.name } : null;
+    if (target?.id === this.replyTo?.id) return;
+    this.replyTo = target;
+    this.callbacks.onReplyTarget?.(target);
+  }
+
+  /**
+   * Build the body aside and swap it in only if it differs from what shows:
+   * the screen is refreshed many times a minute, and rebuilding unchanged
+   * rows would drop a tap in progress and reset a scroll under the finger.
+   */
+  private paint(key: string | null, build: (now: number) => void): void {
+    const now = Date.now();
     const shown = this.body;
     const previous = { optionEls: this.optionEls, actions: this.actions };
     this.body = document.createElement("div");
     this.optionEls = [];
     this.actions = [];
 
-    const key = top ? waitKey(top.session) : null;
     const sameCard = key === this.shownKey;
     const selected = this.nav.selectedIndex;
     if (!sameCard) this.dealtAt = now;
     this.shownKey = key;
 
-    // The waiting sessions' bars sit at the top, the next one nearest the
-    // card in hand, which fills the rest: its conversation scrolls, and what
-    // to read and press stays together at the bottom.
-    const stack = document.createElement("div");
-    stack.className = "quick-draw-stack";
-    this.body.appendChild(stack);
-    const upcoming = [...dealt.slice(1), ...skipped];
-    for (const c of [...upcoming].reverse()) {
-      this.renderWaiting(stack, c.session, c.kind, this.skipped.has(waitKey(c.session)), now);
-    }
-
-    if (top) this.renderCard(top.session, top.kind, now, handMark);
-    else this.renderEmpty(stack, skipped.length);
-    this.hand = top?.session ?? null;
+    build(now);
 
     const built = this.body;
     this.body = shown;
@@ -356,15 +444,6 @@ export class QuickDrawScreen implements MobileScreen {
       shown.replaceChildren(...built.childNodes);
       this.shownSignature = signature;
       void this.renderMarkdownIn(shown);
-    }
-
-    // Only a finished turn takes typed text: on a dialog, letters are the
-    // dialog's own shortcuts ("y" approves in Codex), so it keeps its buttons.
-    // The backend types the reply in, so no tab on the session is needed.
-    const replyable = top && top.kind === "finished" ? { id: top.session.id, name: top.session.name } : null;
-    if (replyable?.id !== this.replyTo?.id) {
-      this.replyTo = replyable;
-      this.callbacks.onReplyTarget?.(replyable);
     }
 
     // A new card starts with nothing selected, so a stray Enter does nothing
@@ -405,12 +484,13 @@ export class QuickDrawScreen implements MobileScreen {
    * long it has waited and any mark at the right. The kind of wait is the
    * glyph's label rather than words beside it.
    */
-  private headerLine(session: QueueCardSession, kind: CardKind, now: number, mark: string | null): HTMLElement {
+  private headerLine(session: QueueCardSession, kind: ShownKind, now: number, mark: string | null): HTMLElement {
     const waited = session.attentionAt ? relativeTime(session.attentionAt * 1000, now) : "";
+    const { state, says } = shownState(session, kind);
     return whoLine(
       session,
-      kind === "finished" ? "idle" : "input",
-      KIND_SAYS[kind],
+      state,
+      says,
       (mark ? `<span class="quick-draw-mark" data-mark="${mark}">${mark}</span>${waited ? " · " : ""}` : "") +
         (waited ? `<span class="quick-draw-age">${waited}</span>` : ""),
     );
@@ -451,7 +531,7 @@ export class QuickDrawScreen implements MobileScreen {
    * leading to it with what is asked last, then its answers and
    * [open] / [next], together.
    */
-  private renderCard(session: QueueCardSession, kind: CardKind, now: number, handMark: string | null): void {
+  private renderCard(session: QueueCardSession, kind: ShownKind, now: number, handMark: string | null): void {
     const current = document.createElement("div");
     current.className = "quick-draw-current";
     this.body.appendChild(current);
@@ -478,7 +558,7 @@ export class QuickDrawScreen implements MobileScreen {
     // A finished turn's closing message is the last one in its history.
     const said = command
       ? `$ ${command}`
-      : kind === "finished" && history.messages.length > 0
+      : kind === "open" || (kind === "finished" && history.messages.length > 0)
         ? null
         : session.message;
     // The tool call being asked about is the history's last line; it is
@@ -503,6 +583,12 @@ export class QuickDrawScreen implements MobileScreen {
       screen.textContent = tail.join("\n");
       scroll.appendChild(screen);
     }
+    if (kind === "open" && session.attention === "working") {
+      const working = document.createElement("div");
+      working.className = "quick-draw-working";
+      working.textContent = "working…";
+      scroll.appendChild(working);
+    }
     if (reply && !reply.sending) {
       const notice = document.createElement("div");
       notice.className = "quick-draw-notice";
@@ -517,7 +603,7 @@ export class QuickDrawScreen implements MobileScreen {
     current.appendChild(card);
 
     // Same card: keep the reader's place. New card: show its latest.
-    const kept = this.historyScroll?.key === waitKey(session) ? this.historyScroll.fromBottom : null;
+    const kept = this.historyScroll?.key === this.shownKey ? this.historyScroll.fromBottom : null;
     requestAnimationFrame(() => {
       scroll.scrollTop = kept === null ? scroll.scrollHeight : scroll.scrollHeight - kept;
     });
@@ -549,6 +635,11 @@ export class QuickDrawScreen implements MobileScreen {
     const row = document.createElement("div");
     row.className = "quick-draw-row";
     dock.appendChild(row);
+    if (this.focus !== null) {
+      this.addOption(row, "[terminal]", "quick-draw-terminal", () => this.callbacks.onTerminal?.(session.id));
+      this.addOption(row, "[queue]", "quick-draw-back", () => this.callbacks.onBack());
+      return;
+    }
     this.addOption(row, "[open]", "quick-draw-go", () => this.callbacks.onGoTo(session.id));
     this.addOption(row, "[next]", "quick-draw-next", () => {
       this.skipped.add(waitKey(session));
@@ -576,13 +667,19 @@ export class QuickDrawScreen implements MobileScreen {
 
   /** The history held for a session's current wait, asking for it when there is none. */
   private historyFor(session: QueueCardSession): History {
-    const key = waitKey(session);
+    // On the queue a card's conversation is for one wait; a session opened
+    // on its own keeps one conversation as it moves between states.
+    const key = this.focus !== null ? session.id : waitKey(session);
+    const now = Date.now();
     let h = this.history.get(session.id);
     if (!h || h.key !== key) {
-      h = { key, start: 0, messages: [], loading: true };
+      h = { key, start: 0, messages: [], loading: true, refreshing: false, fetchedAt: now };
       // Held only once asked for: an unsent request is tried again on the
       // next redraw rather than waited on.
       if (this.callbacks.requestMessages?.(session.id)) this.history.set(session.id, h);
+    } else if (this.focus !== null && !h.loading && !h.refreshing && now - h.fetchedAt >= FOCUS_REFRESH_MS) {
+      h.fetchedAt = now;
+      h.refreshing = this.callbacks.requestMessages?.(session.id) ?? false;
     }
     return h;
   }
@@ -615,11 +712,30 @@ export class QuickDrawScreen implements MobileScreen {
   setMessages(page: MessagesPage): void {
     const h = this.history.get(page.sessionId);
     if (!h) return;
-    const earlier = h.messages.length > 0 && page.start < h.start;
-    h.messages = earlier ? [...page.messages, ...h.messages] : page.messages;
-    h.start = page.start;
+    if (h.messages.length > 0 && page.start < h.start) {
+      // An earlier page: it ends where what is held begins.
+      h.messages = [...page.messages, ...h.messages];
+      h.start = page.start;
+    } else if (h.messages.length > 0 && page.start - h.start <= h.messages.length) {
+      // The latest page again: it overlaps what is held, and earlier pages
+      // already loaded stay in front of it.
+      h.messages = [...h.messages.slice(0, page.start - h.start), ...page.messages];
+    } else {
+      h.messages = page.messages;
+      h.start = page.start;
+    }
     h.loading = false;
+    h.refreshing = false;
     this.render();
+  }
+
+  /** A page of `id`'s conversation could not be fetched: the next redraw asks again. */
+  messagesFailed(id: string): void {
+    const h = this.history.get(id);
+    if (!h) return;
+    if (h.messages.length === 0) this.history.delete(id);
+    h.loading = false;
+    h.refreshing = false;
   }
 
   /**
@@ -633,7 +749,7 @@ export class QuickDrawScreen implements MobileScreen {
   }
 
   private renderHeader(): void {
-    const parts = ["queue", ...(this.queueSize > 0 ? [String(this.queueSize)] : []), ...(this.status ? [this.status] : [])];
+    const parts = [this.focus !== null ? "session" : "queue", ...(this.queueSize > 0 ? [String(this.queueSize)] : []), ...(this.status ? [this.status] : [])];
     this.header.textContent = `[ ${parts.join(" · ")} ]`;
   }
 
@@ -709,10 +825,10 @@ export class QuickDrawScreen implements MobileScreen {
 
   private answerOptions(
     session: QueueCardSession,
-    kind: CardKind,
+    kind: ShownKind,
     lines: string[] | null,
   ): PromptOption[] | null {
-    if (kind === "finished" || !lines || !ANSWERABLE_AGENTS.has(session.agent ?? "")) return null;
+    if (kind === "finished" || kind === "open" || !lines || !ANSWERABLE_AGENTS.has(session.agent ?? "")) return null;
     const options = promptOptions(lines);
     return options && options.length > 0 ? options : null;
   }
@@ -722,7 +838,7 @@ export class QuickDrawScreen implements MobileScreen {
    * that option under that key: the card may have been drawn before the
    * dialog changed.
    */
-  private answer(session: QueueCardSession, kind: CardKind, option: PromptOption): void {
+  private answer(session: QueueCardSession, kind: ShownKind, option: PromptOption): void {
     if (Date.now() - this.dealtAt < CARD_SETTLE_MS) return;
     const latest = this.callbacks.getSessions().find((s) => s.id === session.id);
     const now = latest ? this.answerOptions(latest, kind, latest.screen ?? null) : null;

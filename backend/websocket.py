@@ -1241,8 +1241,6 @@ class ConnectionHandler:
                 await self._handle_repaint(data)
             elif msg_type == MessageType.LIST_SESSIONS:
                 await self._send_session_list()
-            elif msg_type == MessageType.GET_SESSION_MESSAGES:
-                await self._handle_get_session_messages(data)
             elif msg_type == MessageType.LIST_FILES:
                 await self._handle_list_files(data)
             elif msg_type == MessageType.GET_FILE_DIFF:
@@ -1461,35 +1459,6 @@ class ConnectionHandler:
             await self._broadcast_pty_size(session_key, exclude_self=True)
         else:
             await self._send_pty_size(session_key)
-
-    async def _handle_get_session_messages(self, data: dict) -> None:
-        """A page of a session's recent messages, for the phone's queue."""
-        import asyncio
-
-        from backend.terminal.sessions import get_registry
-        from backend.terminal.transcript import DEFAULT_PAGE, page, read_messages, session_transcript
-
-        session = get_registry().get(data.get("sessionId") or "")
-        if session is None:
-            return
-        before = data.get("before")
-        limit = data.get("limit")
-        where = session_transcript(session)
-        # Reading a long transcript is file work; keep it off the event loop.
-        messages = await asyncio.to_thread(read_messages, *where) if where else []
-        start, chunk = page(
-            messages,
-            before if isinstance(before, int) else None,
-            limit if isinstance(limit, int) and 0 < limit <= 200 else DEFAULT_PAGE,
-        )
-        await self._send({
-            "type": MessageType.SESSION_MESSAGES,
-            "sessionId": session.id,
-            "messages": [m.to_dict() for m in chunk],
-            "start": start,
-            "total": len(messages),
-            "attentionAt": session.attention_at,
-        })
 
     async def _handle_repaint(self, data: dict) -> None:
         if self._kiosk_mode or self._session is None:

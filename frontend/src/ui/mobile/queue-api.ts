@@ -13,6 +13,7 @@
 
 import { apiBase } from "../../config/config";
 import type { LiveSessionInfo } from "../../types";
+import type { MessagesPage } from "./quick-draw-screen";
 
 /** How long a queue request may take before the phone gives up on it. */
 export const QUEUE_REQUEST_TIMEOUT_MS = 8_000;
@@ -20,6 +21,8 @@ export const QUEUE_REQUEST_TIMEOUT_MS = 8_000;
 export interface QueueApi {
   /** Every live session, waiting ones with their agent's screen; null when it could not be fetched. */
   listSessions(): Promise<LiveSessionInfo[] | null>;
+  /** A page of a session's conversation, ending before `before` or at the latest; null when it could not be fetched. */
+  messages(sessionId: string, before?: number): Promise<MessagesPage | null>;
   /** Type a reply into a session's agent; why it was not, or null once it was. */
   reply(sessionId: string, text: string): Promise<string | null>;
   /** Pick a dialog option by its key; why it was not, or null once it was. */
@@ -60,6 +63,16 @@ export const queueApi: QueueApi = {
       if (!res.ok) return null;
       const body = (await res.json()) as { sessions?: LiveSessionInfo[] };
       return body.sessions ?? [];
+    } catch {
+      return null;
+    }
+  },
+  async messages(sessionId, before) {
+    try {
+      const query = before !== undefined ? `?before=${before}` : "";
+      const res = await request(`/api/sessions/${encodeURIComponent(sessionId)}/messages${query}`);
+      if (!res.ok) return null;
+      return (await res.json()) as MessagesPage;
     } catch {
       return null;
     }

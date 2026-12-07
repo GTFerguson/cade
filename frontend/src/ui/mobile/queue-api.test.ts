@@ -35,6 +35,18 @@ describe("the queue's HTTP requests", () => {
     expect(await listed).toBeNull();
   });
 
+  it("fetches a page of a session's conversation, the latest or the one before an index", async () => {
+    const page = { sessionId: "s", messages: [{ role: "user", text: "hi" }], start: 3, total: 4 };
+    const fetch = vi.fn((_url: string) => json(page));
+    vi.stubGlobal("fetch", fetch);
+    expect(await queueApi.messages("s")).toEqual(page);
+    expect(fetch.mock.calls[0]![0]).toMatch(/\/api\/sessions\/s\/messages$/);
+    await queueApi.messages("s", 3);
+    expect(fetch.mock.calls[1]![0]).toMatch(/\/api\/sessions\/s\/messages\?before=3$/);
+    vi.stubGlobal("fetch", vi.fn(() => json({ error: "No such session" }, 404)));
+    expect(await queueApi.messages("gone")).toBeNull();
+  });
+
   it("posts an answer and reads back whether it went in", async () => {
     const fetch = vi.fn((_url: string, _init: RequestInit) => json({ ok: true, reason: null }));
     vi.stubGlobal("fetch", fetch);

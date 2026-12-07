@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TouchToolbar } from "../touch-toolbar";
-import { ARRIVAL_MARK_MS, CARD_SETTLE_MS, QuickDrawScreen, type QueueCardSession } from "./quick-draw-screen";
+import { ARRIVAL_MARK_MS, CARD_SETTLE_MS, FOCUS_REFRESH_MS, QuickDrawScreen, type QueueCardSession } from "./quick-draw-screen";
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
@@ -750,5 +750,97 @@ describe("the conversation on the card in hand", () => {
     sessions[0] = { ...finished, attentionAt: 9 };
     screen.render();
     expect(requestMessages).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("a session opened on its own", () => {
+  function focused(initial: QueueCardSession[], id: string, screens: Record<string, string[]> = {}) {
+    let sessions = initial;
+    const requestMessages = vi.fn(() => true);
+    const onTerminal = vi.fn();
+    const onBack = vi.fn();
+    const onAnswer = vi.fn();
+    const screen = new QuickDrawScreen(
+      {
+        getSessions: () => withScreens(sessions, screens),
+        onGoTo: vi.fn(),
+        onAnswer,
+        onBack,
+        onTerminal,
+        requestRefresh: vi.fn(),
+        requestMessages,
+      },
+      { focus: id },
+    );
+    screen.render();
+    const set = (next: QueueCardSession[]) => {
+      sessions = next;
+      screen.render();
+    };
+    const card = () => screen.element.querySelector<HTMLElement>(".quick-draw-card");
+    return { screen, set, card, requestMessages, onTerminal, onBack, onAnswer };
+  }
+  const working: QueueCardSession = { id: "w", name: "nkrdn", attention: "working", attentionAt: 5 };
+
+  it("shows its conversation whatever it is doing, with no queue around it", () => {
+    const { screen, card } = focused([working, perm, done], "w");
+    expect(card()!.dataset["session"]).toBe("w");
+    expect(card()!.querySelector(".quick-draw-status")!.getAttribute("data-state")).toBe("working");
+    expect(screen.element.querySelector(".quick-draw-waiting")).toBeNull();
+    const dock = [...screen.element.querySelectorAll(".quick-draw-dock .option-label")].map((e) => e.textContent);
+    expect(dock).toEqual(["[terminal]", "[queue]"]);
+  });
+
+  it("takes a prompt while working or finished, but not while a dialog is up", () => {
+    const { screen, set } = focused([working], "w", { w: DIALOG });
+    expect(screen.replyTarget()).toEqual({ id: "w", name: "nkrdn" });
+    set([{ ...working, attention: "idle", attentionAt: 9 }]);
+    expect(screen.replyTarget()).toEqual({ id: "w", name: "nkrdn" });
+    set([{ ...working, attention: "input", attentionKind: "permission", attentionAt: 12, agent: "claude-code" }]);
+    expect(screen.replyTarget()).toBeNull();
+    expect(answers(screen)).toEqual([["1", "Yes"], ["2", "Yes, and switch to auto mode"], ["3", "No"]]);
+  });
+
+  it("stays on its session when others start waiting", () => {
+    const { card, set } = focused([working], "w");
+    set([working, perm, done]);
+    expect(card()!.dataset["session"]).toBe("w");
+  });
+
+  it("keeps fetching the latest messages and adds them after the ones already loaded", () => {
+    vi.setSystemTime(new Date(1_000_000));
+    const { screen, requestMessages } = focused([working], "w");
+    expect(requestMessages).toHaveBeenCalledTimes(1);
+    screen.setMessages({ sessionId: "w", start: 10, total: 12, messages: [{ role: "user", text: "a" }, { role: "assistant", text: "b" }] });
+    screen.setMessages({ sessionId: "w", start: 8, total: 12, messages: [{ role: "user", text: "early" }, { role: "assistant", text: "earlier" }] });
+    vi.setSystemTime(new Date(1_000_000 + FOCUS_REFRESH_MS));
+    screen.render();
+    expect(requestMessages).toHaveBeenCalledTimes(2);
+    expect(requestMessages).toHaveBeenLastCalledWith("w");
+    screen.setMessages({ sessionId: "w", start: 11, total: 13, messages: [{ role: "assistant", text: "b" }, { role: "assistant", text: "c" }] });
+    const texts = [...screen.element.querySelectorAll<HTMLElement>(".quick-draw-msg")].map((m) => m.textContent);
+    expect(texts).toEqual(["early", "earlier", "a", "b", "c"]);
+  });
+
+  it("asks again after a page could not be fetched", () => {
+    const { screen, requestMessages } = focused([working], "w");
+    screen.messagesFailed("w");
+    screen.render();
+    expect(requestMessages).toHaveBeenCalledTimes(2);
+  });
+
+  it("opens the raw terminal, or goes back to the queue", () => {
+    const { screen, onTerminal, onBack } = focused([working], "w");
+    screen.element.querySelector<HTMLElement>(".quick-draw-terminal")!.click();
+    expect(onTerminal).toHaveBeenCalledWith("w");
+    screen.element.querySelector<HTMLElement>(".quick-draw-back")!.click();
+    expect(onBack).toHaveBeenCalled();
+  });
+
+  it("answers a dialog the same way a queue card does", () => {
+    const { screen, onAnswer } = focused([{ ...claude, id: "w" }], "w", { w: DIALOG });
+    settle();
+    answerRow(screen, "3").click();
+    expect(onAnswer).toHaveBeenCalledWith("w", "3", "No");
   });
 });
