@@ -21,6 +21,13 @@ const PROGRAM_NAMES = new Set([
   "bash", "zsh", "fish", "sh", "tmux", "terminal",
 ]);
 
+// Codex opens its title with "Action Required" while it waits on an
+// approval, set off from the thread name by a separator. It is the session's
+// state, not its name, and it hid the names in the phone's queue. A thread
+// merely named "Action required ..." runs on into more words and is kept;
+// the backend reads the marker the same way (backend/terminal/attention.py).
+const WAITING_MARKER = /^action required\s*(?:$|[^\p{L}\p{N}\s]+\s*)/iu;
+
 /**
  * The session name carried by a terminal title, or null when the title is
  * not one (a shell prompt, a path, a bare program name, or empty).
@@ -30,7 +37,7 @@ export function sessionTitleFromTerminal(raw: string): string | null {
   if (!trimmed || SHELL_PROMPT_TITLE.test(trimmed) || PATH_TITLE.test(trimmed)) return null;
   // Agents prefix the title with a status glyph or an animated spinner frame;
   // dropping it also keeps the tab from redrawing on every frame.
-  const title = trimmed.replace(/^[^\p{L}\p{N}]+/u, "").trim();
+  const title = trimmed.replace(/^[^\p{L}\p{N}]+/u, "").replace(WAITING_MARKER, "").trim();
   if (!title || PROGRAM_NAMES.has(title.toLowerCase())) return null;
   return title.length > MAX_TITLE_LENGTH ? `${title.slice(0, MAX_TITLE_LENGTH - 1)}…` : title;
 }

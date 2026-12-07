@@ -14,6 +14,24 @@ describe("sessionTitleFromTerminal", () => {
     expect(sessionTitleFromTerminal(raw)).toBe(expected);
   });
 
+  it.each([
+    ["Action Required | Review maker shots", "Review maker shots"],
+    ["Action Required: Review maker shots", "Review maker shots"],
+    ["action required - Review maker shots", "Review maker shots"],
+  ])("drops the waiting marker Codex puts in front: %j", (raw, expected) => {
+    expect(sessionTitleFromTerminal(raw)).toBe(expected);
+  });
+
+  it("keeps a thread that is merely named with those words", () => {
+    expect(sessionTitleFromTerminal("Action required items for launch")).toBe("Action required items for launch");
+  });
+
+  it("names the session the same while it waits as while it works", () => {
+    expect(sessionTitleFromTerminal("Action Required | Cvhq vault handoff")).toBe(
+      sessionTitleFromTerminal("Cvhq vault handoff"),
+    );
+  });
+
   it("gives every spinner frame the same name, so the tab does not flicker", () => {
     const frames = ["\u2802", "\u2810", "\u2808", "\u2733"].map((g) => sessionTitleFromTerminal(`${g} Refactor auth`));
     expect(new Set(frames).size).toBe(1);
