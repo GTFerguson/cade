@@ -1006,6 +1006,163 @@
   content: "· ";
 }
 
+/* The user's prompts are where a turn starts: set apart by a tint, so a
+   long conversation can be scanned for them. */
+.mobile-quick-draw .quick-draw-msg[data-role="user"] {
+  padding: 6px 10px;
+  background: var(--bg-secondary);
+}
+
+/* A note the agent makes while it works reads quieter than its answers. */
+.mobile-quick-draw .quick-draw-msg[data-phase="commentary"] {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+/* A tool call (renderTool): one mono row, its mark coloured by how it
+   went. A run of calls sits close under the words that led to it. */
+.mobile-quick-draw .quick-draw-tool {
+  font-size: 12px;
+  color: var(--text-secondary);
+  min-width: 0;
+}
+
+.mobile-quick-draw .quick-draw-tool + .quick-draw-tool {
+  margin-top: -7px;
+}
+
+.mobile-quick-draw .quick-draw-tool-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  font-family: var(--font-mono);
+}
+
+.mobile-quick-draw .quick-draw-tool[data-expandable] .quick-draw-tool-head {
+  cursor: pointer;
+}
+
+.mobile-quick-draw .quick-draw-tool-status {
+  flex-shrink: 0;
+  width: 10px;
+  text-align: center;
+  color: var(--accent-green);
+}
+
+.mobile-quick-draw .quick-draw-tool[data-status="error"] .quick-draw-tool-status {
+  color: var(--accent-red);
+}
+
+.mobile-quick-draw .quick-draw-tool[data-status="running"] .quick-draw-tool-status {
+  color: var(--accent-blue);
+  animation: tab-status-breathe 1.4s ease-in-out infinite;
+}
+
+.mobile-quick-draw .quick-draw-tool-name {
+  flex-shrink: 0;
+  color: var(--accent-cyan);
+}
+
+.mobile-quick-draw .quick-draw-tool-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+}
+
+.mobile-quick-draw .quick-draw-tool.open .quick-draw-tool-title {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.mobile-quick-draw .quick-draw-tool-meta {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.mobile-quick-draw .quick-draw-tool-detail {
+  margin-left: 16px;
+  font-size: 11px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mobile-quick-draw .quick-draw-tool-body {
+  display: none;
+  margin: 4px 0 2px 16px;
+}
+
+.mobile-quick-draw .quick-draw-tool.open .quick-draw-tool-body {
+  display: block;
+}
+
+.mobile-quick-draw .quick-draw-tool-body pre {
+  margin: 0 0 4px;
+  padding: 6px 8px;
+  max-height: 280px;
+  overflow: auto;
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre;
+  color: var(--text-secondary);
+  background: var(--bg-secondary);
+}
+
+.mobile-quick-draw .quick-draw-diff-line {
+  display: block;
+}
+
+.mobile-quick-draw .quick-draw-diff-line[data-line="add"] {
+  color: var(--accent-green);
+}
+
+.mobile-quick-draw .quick-draw-diff-line[data-line="del"] {
+  color: var(--accent-red);
+}
+
+.mobile-quick-draw .quick-draw-diff-line[data-line="hunk"] {
+  color: var(--text-muted);
+}
+
+.mobile-quick-draw .quick-draw-todos {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 4px 0 0 16px;
+}
+
+.mobile-quick-draw .quick-draw-todo {
+  color: var(--text-secondary);
+}
+
+.mobile-quick-draw .quick-draw-todo[data-status="in_progress"] {
+  color: var(--text-primary);
+}
+
+.mobile-quick-draw .quick-draw-todo[data-status="completed"] {
+  color: var(--text-muted);
+  text-decoration: line-through;
+}
+
+.mobile-quick-draw .quick-draw-working {
+  font-size: 12px;
+  color: var(--accent-blue);
+  animation: tab-status-breathe 1.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mobile-quick-draw .quick-draw-tool[data-status="running"] .quick-draw-tool-status,
+  .mobile-quick-draw .quick-draw-working {
+    animation: none;
+  }
+}
+
 /* The agent's markdown, rendered (renderMarkdown in quick-draw-screen.ts):
    compact for a phone, and anything wide scrolls sideways inside the card
    rather than widening it. */

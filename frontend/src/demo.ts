@@ -20,6 +20,7 @@
 import type { WebSocketClient } from "./platform/websocket";
 import type { LiveSessionInfo } from "./types";
 import { queueApi } from "./ui/mobile/queue-api";
+import type { HistoryMessage } from "./ui/mobile/quick-draw-screen";
 import { applySavedTheme } from "./config/themes";
 import bibleFixtures from "./demo-fixtures/bibles.json";
 
@@ -908,9 +909,18 @@ function injectMobileRemote(ws: WebSocketClient): void {
   };
   queueApi.listSessions = async () => sessions();
   // Recent messages for the queue's cards, answered as the backend would.
-  const talk: Record<string, { role: "user" | "assistant" | "tool"; text: string }[]> = {
+  const talk: Record<string, HistoryMessage[]> = {
     "codex-demo": [
       { role: "user", text: "make the quest log survive a crash" },
+      { role: "assistant", text: "Checking where the log is written.", phase: "commentary" },
+      {
+        role: "tool", text: "rg -n persist src/quest",
+        tool: {
+          name: "exec", title: "rg -n persist src/quest", detail: null, command: "rg -n persist src/quest",
+          status: "ok", output: "src/quest/log.ts:41:  persist(): void {\nsrc/game/quit.ts:12:  questLog.persist();",
+          diff: null, todos: null,
+        },
+      },
       {
         role: "assistant",
         text:
@@ -918,8 +928,29 @@ function injectMobileRemote(ws: WebSocketClient): void {
           "| Option | Cost |\n|---|---|\n| **Save on every room change** | one write per move |\n| Save on a timer | can lose up to 30 s |\n\n" +
           "I'll take the first and call `QuestLog.persist()` from `Room.enter`.",
       },
-      { role: "tool", text: "apply_patch" },
-      { role: "tool", text: "exec_command: npm test" },
+      {
+        role: "tool", text: "Edit: src/world/room.ts",
+        tool: {
+          name: "Edit", title: "src/world/room.ts", detail: null, command: null, status: "ok", output: null,
+          diff: "@@ -18,4 +18,5 @@\n   enter(player: Player): void {\n     this.visitors.add(player);\n+    questLog.persist();\n     this.announce(player);\n   }",
+          todos: null,
+        },
+      },
+      {
+        role: "tool", text: "npm test",
+        tool: {
+          name: "exec", title: "npm test", detail: null, command: "npm test", status: "error",
+          output: "FAIL src/world/room.test.ts\n  \u2715 enter announces the player (4 ms)\n    expected persist to be mocked\n\nTests: 1 failed, 211 passed, 212 total",
+          diff: null, todos: null,
+        },
+      },
+      {
+        role: "tool", text: "npm test",
+        tool: {
+          name: "exec", title: "npm test", detail: null, command: "npm test", status: "ok",
+          output: "Tests: 212 passed, 212 total", diff: null, todos: null,
+        },
+      },
       {
         role: "assistant",
         text:

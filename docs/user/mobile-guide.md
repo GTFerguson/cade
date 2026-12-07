@@ -85,7 +85,7 @@ Tap **[open]** to open the session as its conversation, or **[next]** to skip to
 
 ### A session's conversation
 
-**[open]** on a card, or a session in the list when nothing is waiting, opens that session as its conversation rather than its terminal: everything it has said and done, formatted, scrolling back as far as you like, and kept up to date while it works ("working…" at the end). If it stops on a question or a permission prompt, its answers appear at the bottom, as on a card. Type in the box to send it a prompt: whenever no prompt is up, even while it is working (the agent takes it next). **[queue]** goes back to the queue. **[terminal]** opens the raw terminal, for anything the conversation does not show, such as a plain shell.
+**[open]** on a card, or a session in the list when nothing is waiting, opens that session as its conversation rather than its terminal: everything it has said and done, formatted, scrolling back as far as you like, and kept up to date while it works ("working…" at the end). If it stops on a question or a permission prompt, its answers appear at the bottom, as on a card. Type in the box to send it a prompt: whenever no prompt is up, even while it is working (the agent takes it next). Every command it ran and file it changed is a row with ✓ or ✗ (● while it is still running): tap one to see its output, its diff or the full command. Its todo list shows as a checklist. **[queue]** goes back to the queue. **[terminal]** opens the raw terminal, for anything the conversation does not show, such as a plain shell.
 
 The queue covers the sessions on the backend this tab is connected to.
 

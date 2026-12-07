@@ -782,6 +782,12 @@ describe("a session opened on its own", () => {
   }
   const working: QueueCardSession = { id: "w", name: "nkrdn", attention: "working", attentionAt: 5 };
 
+  it("names the session in its header, and says on the card what it is doing and which agent it runs", () => {
+    const { screen, card } = focused([{ ...working, agent: "codex" }], "w");
+    expect(screen.element.querySelector(".mobile-screen-header")!.textContent).toBe("[ nkrdn ]");
+    expect(card()!.querySelector(".quick-draw-name")!.textContent).toBe("working · Codex");
+  });
+
   it("shows its conversation whatever it is doing, with no queue around it", () => {
     const { screen, card } = focused([working, perm, done], "w");
     expect(card()!.dataset["session"]).toBe("w");
@@ -842,5 +848,80 @@ describe("a session opened on its own", () => {
     settle();
     answerRow(screen, "3").click();
     expect(onAnswer).toHaveBeenCalledWith("w", "3", "No");
+  });
+});
+
+describe("tool calls in a conversation", () => {
+  function shown(messages: import("./quick-draw-screen").HistoryMessage[]) {
+    const s: QueueCardSession = { id: "w", name: "nkrdn", attention: "working", attentionAt: 5 };
+    const screen = new QuickDrawScreen(
+      { getSessions: () => [s], onGoTo: vi.fn(), onAnswer: vi.fn(), onBack: vi.fn(), requestRefresh: vi.fn(), requestMessages: () => true },
+      { focus: "w" },
+    );
+    screen.render();
+    screen.setMessages({ sessionId: "w", start: 0, total: messages.length, messages });
+    return screen;
+  }
+  const tool = (t: Partial<NonNullable<import("./quick-draw-screen").HistoryMessage["tool"]>>) => ({
+    role: "tool" as const,
+    text: t.title ?? "",
+    tool: { name: "Bash", title: "", detail: null, command: null, status: "ok" as const, output: null, diff: null, todos: null, ...t },
+  });
+
+  it("shows each call as a row: its status, the command, and what it is for", () => {
+    const screen = shown([tool({ title: "npm test", command: "npm test", detail: "Run the tests", status: "error", output: "1 failed" })]);
+    const row = screen.element.querySelector<HTMLElement>(".quick-draw-tool")!;
+    expect(row.dataset["status"]).toBe("error");
+    expect(row.querySelector(".quick-draw-tool-status")!.textContent).toBe("✗");
+    expect(row.querySelector(".quick-draw-tool-name")!.textContent).toBe("$");
+    expect(row.querySelector(".quick-draw-tool-title")!.textContent).toBe("npm test");
+    expect(row.querySelector(".quick-draw-tool-detail")!.textContent).toBe("Run the tests");
+  });
+
+  it("opens a call's output on a tap, and keeps it open when the conversation grows", () => {
+    const first = tool({ title: "npm test", command: "npm test", output: "12 passed" });
+    const screen = shown([first]);
+    const row = () => screen.element.querySelector<HTMLElement>(".quick-draw-tool")!;
+    expect(row().classList.contains("open")).toBe(false);
+    row().querySelector<HTMLElement>(".quick-draw-tool-head")!.click();
+    expect(row().classList.contains("open")).toBe(true);
+    expect(row().querySelector(".quick-draw-tool-output")!.textContent).toBe("12 passed");
+    screen.setMessages({ sessionId: "w", start: 0, total: 2, messages: [first, { role: "assistant", text: "All green." }] });
+    expect(row().classList.contains("open")).toBe(true);
+  });
+
+  it("shows an edit's diff with its lines marked, and counts them on the row", () => {
+    const screen = shown([tool({ name: "Edit", title: "/p/a.py", diff: "@@ -1,2 +1,2 @@\n x = 1\n-y = 2\n+y = 3" })]);
+    const row = screen.element.querySelector<HTMLElement>(".quick-draw-tool")!;
+    expect(row.querySelector(".quick-draw-tool-name")!.textContent).toBe("Edit");
+    expect(row.querySelector(".quick-draw-tool-meta")!.textContent).toBe("+1 −1");
+    const kinds = [...row.querySelectorAll<HTMLElement>(".quick-draw-diff-line")].map((l) => l.dataset["line"]);
+    expect(kinds).toEqual(["hunk", "same", "del", "add"]);
+  });
+
+  it("lists a todo list's items with their state, without a tap", () => {
+    const screen = shown([tool({ name: "TodoWrite", title: "1/2 done", todos: [
+      { text: "Read the test", status: "completed" },
+      { text: "Fix it", status: "in_progress" },
+    ] })]);
+    const items = [...screen.element.querySelectorAll<HTMLElement>(".quick-draw-todo")];
+    expect(items.map((i) => [i.dataset["status"], i.textContent])).toEqual([
+      ["completed", "☑ Read the test"],
+      ["in_progress", "◐ Fix it"],
+    ]);
+  });
+
+  it("shows a call still running as running", () => {
+    const screen = shown([tool({ title: "sleep 60", status: "running" })]);
+    expect(screen.element.querySelector<HTMLElement>(".quick-draw-tool")!.dataset["status"]).toBe("running");
+  });
+
+  it("sets an agent's notes while it works apart from its replies", () => {
+    const screen = shown([
+      { role: "assistant", text: "Checking the folder.", phase: "commentary" },
+      { role: "assistant", text: "Done.", phase: "final_answer" },
+    ]);
+    const msgs = [...screen.element.querySelectorAll<HTMLElement>('.quick-draw-msg[data-role="assistant"]')];
+    expect(msgs.map((m) => m.dataset["phase"] ?? null)).toEqual(["commentary", null]);
   });
 });

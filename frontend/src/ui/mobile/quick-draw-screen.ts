@@ -84,10 +84,42 @@ export interface QuickDrawCallbacks {
 /** Why the sessions on show may be out of date. */
 export type QueueStatus = "updating" | "offline";
 
+/** A tool call's detail, as the backend reads it from the transcript (backend/terminal/transcript.py). */
+export interface ToolDetail {
+  name: string;
+  title: string;
+  detail: string | null;
+  command: string | null;
+  status: "ok" | "error" | "running";
+  output: string | null;
+  diff: string | null;
+  todos: { text: string; status: string }[] | null;
+}
+
 /** One message from an agent's transcript, as the backend sends it. */
 export interface HistoryMessage {
   role: "user" | "assistant" | "tool";
   text: string;
+  tool?: ToolDetail;
+  /** Codex's "commentary" marks a note made while it works, not an answer. */
+  phase?: string;
+}
+
+/** Agents by their adapter id, as a person would name them. */
+const AGENT_NAMES: Record<string, string> = { "claude-code": "Claude Code", codex: "Codex" };
+
+const TOOL_STATUS_GLYPH: Record<ToolDetail["status"], string> = { ok: "\u2713", error: "\u2717", running: "\u25cf" };
+const TODO_GLYPH: Record<string, string> = { completed: "\u2611", in_progress: "\u25d0" };
+
+/** "+3 −1": the lines an edit adds and removes. */
+function diffCounts(diff: string): string {
+  let add = 0;
+  let del = 0;
+  for (const line of diff.split("\n")) {
+    if (line.startsWith("+")) add++;
+    else if (line.startsWith("-")) del++;
+  }
+  return `+${add} \u2212${del}`;
 }
 
 /** A page of a session's messages, as the backend sends it. */
@@ -232,6 +264,8 @@ export class QuickDrawScreen implements MobileScreen {
   private replyState = new Map<string, { sending: true } | { sending: false; reason: string }>();
   /** Why an answer picked on a session's card did not go in, by session id. */
   private answerRefused = new Map<string, string>();
+  /** Tool rows the user opened, by session and place in the conversation. */
+  private openTools = new Set<string>();
   /** Each session's conversation as far as it has been loaded, by session id. */
   private history = new Map<string, History>();
   /** Where the card's history was scrolled to, so a redraw keeps the place. */
@@ -386,6 +420,7 @@ export class QuickDrawScreen implements MobileScreen {
       for (const key of this.answered) if (key !== waitKey(session)) this.answered.delete(key);
     }
     this.queueSize = 0;
+    this.hand = session;
     this.renderHeader();
     this.paint(session ? waitKey(session) : null, (now) => {
       if (session) {
@@ -487,8 +522,14 @@ export class QuickDrawScreen implements MobileScreen {
   private headerLine(session: QueueCardSession, kind: ShownKind, now: number, mark: string | null): HTMLElement {
     const waited = session.attentionAt ? relativeTime(session.attentionAt * 1000, now) : "";
     const { state, says } = shownState(session, kind);
+    // A session opened on its own is named in the header; its card says
+    // instead what it is doing and which agent it runs.
+    const named =
+      this.focus !== null
+        ? { ...session, group: null, name: [says, AGENT_NAMES[session.agent ?? ""]].filter(Boolean).join(" · ") }
+        : session;
     return whoLine(
-      session,
+      named,
       state,
       says,
       (mark ? `<span class="quick-draw-mark" data-mark="${mark}">${mark}</span>${waited ? " · " : ""}` : "") +
@@ -564,7 +605,7 @@ export class QuickDrawScreen implements MobileScreen {
     // The tool call being asked about is the history's last line; it is
     // said once, as the ask.
     const last = history.messages[history.messages.length - 1];
-    this.renderHistory(scroll, history, last?.role === "tool" && last.text === said);
+    this.renderHistory(scroll, session.id, history, last?.role === "tool" && last.text === said);
     if (said) {
       const message = document.createElement("div");
       // A finished turn's closing reply is the agent's markdown; a prompt's
@@ -690,22 +731,109 @@ export class QuickDrawScreen implements MobileScreen {
     h.loading = this.callbacks.requestMessages?.(session.id, h.start) ?? false;
   }
 
-  private renderHistory(scroll: HTMLElement, h: History, omitLast: boolean): void {
+  private renderHistory(scroll: HTMLElement, sessionId: string, h: History, omitLast: boolean): void {
     if (h.start > 0) {
       const earlier = document.createElement("div");
       earlier.className = "quick-draw-earlier";
       earlier.textContent = h.loading ? "loading earlier…" : "scroll up for earlier";
       scroll.appendChild(earlier);
     }
-    for (const m of omitLast ? h.messages.slice(0, -1) : h.messages) {
+    const shown = omitLast ? h.messages.slice(0, -1) : h.messages;
+    shown.forEach((m, i) => {
+      if (m.role === "tool" && m.tool) {
+        scroll.appendChild(this.renderTool(m.tool, `${sessionId}#${h.start + i}`));
+        return;
+      }
       const el = document.createElement("div");
       // The agent's replies are markdown; the user's prompts and the tool
       // lines are shown as typed.
       el.className = m.role === "assistant" ? "quick-draw-msg quick-draw-md" : "quick-draw-msg";
       el.dataset["role"] = m.role;
+      if (m.phase === "commentary") el.dataset["phase"] = "commentary";
       el.textContent = m.text;
       scroll.appendChild(el);
+    });
+  }
+
+  /**
+   * A tool call as one row: its status, the tool, and what it acted on,
+   * with what it was for under it. A tap opens its output, diff or full
+   * command; a todo list shows its items without one. Open rows are kept
+   * open by their place in the conversation, across redraws.
+   */
+  private renderTool(tool: ToolDetail, key: string): HTMLElement {
+    const el = document.createElement("div");
+    el.className = "quick-draw-tool";
+    el.dataset["role"] = "tool";
+    el.dataset["status"] = tool.status;
+    const head = document.createElement("div");
+    head.className = "quick-draw-tool-head";
+    // A shell command reads as one, whichever agent ran it.
+    const label = tool.name === "Bash" || tool.name === "exec" ? "$" : tool.name === "TodoWrite" ? "Todos" : tool.name;
+    head.innerHTML =
+      `<span class="quick-draw-tool-status">${TOOL_STATUS_GLYPH[tool.status]}</span>` +
+      `<span class="quick-draw-tool-name">${escapeHtml(label)}</span>` +
+      `<span class="quick-draw-tool-title">${escapeHtml(tool.title)}</span>` +
+      (tool.diff ? `<span class="quick-draw-tool-meta">${diffCounts(tool.diff)}</span>` : "");
+    el.appendChild(head);
+    if (tool.detail) {
+      const detail = document.createElement("div");
+      detail.className = "quick-draw-tool-detail";
+      detail.textContent = tool.detail;
+      el.appendChild(detail);
     }
+    if (tool.todos) {
+      const list = document.createElement("div");
+      list.className = "quick-draw-todos";
+      for (const todo of tool.todos) {
+        const item = document.createElement("div");
+        item.className = "quick-draw-todo";
+        item.dataset["status"] = todo.status;
+        item.textContent = `${TODO_GLYPH[todo.status] ?? "\u2610"} ${todo.text}`;
+        list.appendChild(item);
+      }
+      el.appendChild(list);
+    }
+
+    const body = document.createElement("div");
+    body.className = "quick-draw-tool-body";
+    if (tool.command && tool.command.trim() !== tool.title) {
+      const command = document.createElement("pre");
+      command.className = "quick-draw-tool-command";
+      command.textContent = tool.command;
+      body.appendChild(command);
+    }
+    if (tool.diff) {
+      const diff = document.createElement("pre");
+      diff.className = "quick-draw-tool-diff";
+      for (const line of tool.diff.split("\n")) {
+        const row = document.createElement("span");
+        row.className = "quick-draw-diff-line";
+        row.dataset["line"] = line.startsWith("@@")
+          ? "hunk"
+          : line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : "same";
+        row.textContent = line;
+        diff.appendChild(row);
+      }
+      body.appendChild(diff);
+    }
+    if (tool.output) {
+      const output = document.createElement("pre");
+      output.className = "quick-draw-tool-output";
+      output.textContent = tool.output;
+      body.appendChild(output);
+    }
+    if (body.childElementCount > 0) {
+      el.appendChild(body);
+      el.dataset["expandable"] = "true";
+      if (this.openTools.has(key)) el.classList.add("open");
+      head.addEventListener("click", () => {
+        const open = el.classList.toggle("open");
+        if (open) this.openTools.add(key);
+        else this.openTools.delete(key);
+      });
+    }
+    return el;
   }
 
   /** A page of a session's conversation arrived: an earlier page goes in front. */
@@ -749,7 +877,7 @@ export class QuickDrawScreen implements MobileScreen {
   }
 
   private renderHeader(): void {
-    const parts = [this.focus !== null ? "session" : "queue", ...(this.queueSize > 0 ? [String(this.queueSize)] : []), ...(this.status ? [this.status] : [])];
+    const parts = [this.focus !== null ? (this.hand?.name ?? "session") : "queue", ...(this.queueSize > 0 ? [String(this.queueSize)] : []), ...(this.status ? [this.status] : [])];
     this.header.textContent = `[ ${parts.join(" · ")} ]`;
   }
 

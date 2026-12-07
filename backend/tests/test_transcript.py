@@ -9,6 +9,7 @@ from unittest.mock import patch
 from backend.terminal.sessions import PTYSession
 from backend.terminal.transcript import (
     MAX_MESSAGE_TEXT,
+    MAX_OUTPUT_LINES,
     find_codex_rollout,
     page,
     parse_claude,
@@ -74,6 +75,124 @@ class TestParse:
     def test_a_long_message_is_cut_short(self):
         lines = jl({"type": "assistant", "message": {"content": [{"type": "text", "text": "x" * 10_000}]}})
         assert len(parse_claude(lines)[0].text) <= MAX_MESSAGE_TEXT + 2
+
+
+def tool_of(messages, n=0):
+    return [m for m in messages if m.role == "tool"][n].tool
+
+
+class TestClaudeToolDetail:
+    def call(self, name, tool_input, uid="t1"):
+        return {"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "id": uid, "name": name, "input": tool_input}]}}
+
+    def result(self, content, uid="t1", error=False):
+        return {"type": "user", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": uid, "content": content, "is_error": error}]}}
+
+    def test_a_command_with_its_description_output_and_status(self):
+        tool = tool_of(parse_claude(jl(
+            self.call("Bash", {"command": "npm test\n  --silent", "description": "Run the tests"}),
+            self.result("12 passed"),
+        )))
+        assert tool["name"] == "Bash"
+        assert tool["title"] == "npm test"
+        assert tool["detail"] == "Run the tests"
+        assert tool["status"] == "ok"
+        assert tool["output"] == "12 passed"
+        assert tool["command"] == "npm test\n  --silent"
+
+    def test_a_failed_call_and_one_still_running(self):
+        failed = tool_of(parse_claude(jl(self.call("Bash", {"command": "false"}), self.result("boom", error=True))))
+        assert failed["status"] == "error"
+        running = tool_of(parse_claude(jl(self.call("Bash", {"command": "sleep 60"}))))
+        assert running["status"] == "running"
+
+    def test_output_given_as_text_blocks_keeps_only_its_last_lines(self):
+        long = "\n".join(f"line {i}" for i in range(200))
+        tool = tool_of(parse_claude(jl(
+            self.call("Bash", {"command": "seq"}), self.result([{"type": "text", "text": long}]),
+        )))
+        lines = tool["output"].splitlines()
+        assert len(lines) <= MAX_OUTPUT_LINES + 1
+        assert lines[-1] == "line 199"
+
+    def test_an_edit_carries_its_diff(self):
+        tool = tool_of(parse_claude(jl(
+            self.call("Edit", {"file_path": "/p/a.py", "old_string": "x = 1\ny = 2", "new_string": "x = 1\ny = 3"}),
+            self.result("ok"),
+        )))
+        assert tool["title"] == "/p/a.py"
+        assert "-y = 2" in tool["diff"] and "+y = 3" in tool["diff"]
+        assert tool["output"] is None
+
+    def test_a_new_file_shows_as_added_lines(self):
+        tool = tool_of(parse_claude(jl(self.call("Write", {"file_path": "/p/n.md", "content": "# Notes\nhi"}))))
+        assert "+# Notes" in tool["diff"] and "+hi" in tool["diff"]
+
+    def test_a_todo_list(self):
+        tool = tool_of(parse_claude(jl(self.call("TodoWrite", {"todos": [
+            {"content": "Read the test", "status": "completed"},
+            {"content": "Fix it", "status": "in_progress", "activeForm": "Fixing it"},
+        ]}))))
+        assert tool["todos"] == [
+            {"text": "Read the test", "status": "completed"},
+            {"text": "Fix it", "status": "in_progress"},
+        ]
+
+    def test_a_file_read_does_not_carry_the_file(self):
+        tool = tool_of(parse_claude(jl(self.call("Read", {"file_path": "/p/big.ts"}), self.result("x" * 5000))))
+        assert tool["title"] == "/p/big.ts"
+        assert tool["output"] is None
+
+
+def item(it: dict) -> dict:
+    return {"type": "event_msg", "payload": {"type": "item_completed", "item": it}}
+
+
+# Shapes as Codex 0.174 writes them (content invented): structured items
+# beside the raw response items, which are then not read.
+CODEX_ITEMS = jl(
+    {"type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "make notes"}]}},
+    item({"type": "UserMessage", "content": [{"type": "text", "text": "make notes"}]}),
+    item({"type": "Reasoning", "summary_text": []}),
+    item({"type": "AgentMessage", "phase": "commentary", "content": [{"type": "Text", "text": "Checking the folder."}]}),
+    item({"type": "CommandExecution", "command": ["/bin/bash", "-lc", "ls\npwd"], "aggregated_output": "a\nb", "exit_code": 0, "status": "completed"}),
+    item({"type": "CommandExecution", "command": ["/bin/bash", "-lc", "false"], "aggregated_output": "", "exit_code": 1, "status": "completed"}),
+    item({"type": "FileChange", "status": "completed", "changes": {"/p/notes.md": {"type": "update", "unified_diff": "@@ -1 +1 @@\n-old\n+new"}}}),
+    item({"type": "McpToolCall", "server": "linear", "tool": "get_issue", "arguments": {"id": "PLAI-1"}, "status": "completed",
+          "result": {"content": [{"type": "text", "text": "{\"title\": \"Court\"}"}]}}),
+    {"type": "response_item", "payload": {"type": "custom_tool_call", "name": "exec", "input": "tools.exec_command(...)"}},
+    item({"type": "AgentMessage", "phase": "final_answer", "content": [{"type": "Text", "text": "Done."}]}),
+)
+
+
+class TestCodexItems:
+    def test_reads_the_structured_items_once_each(self):
+        msgs = parse_codex(CODEX_ITEMS)
+        assert [(m.role, m.text) for m in msgs] == [
+            ("user", "make notes"),
+            ("assistant", "Checking the folder."),
+            ("tool", "ls"),
+            ("tool", "false"),
+            ("tool", "Edit: /p/notes.md"),
+            ("tool", "linear · get_issue"),
+            ("assistant", "Done."),
+        ]
+        assert msgs[1].phase == "commentary"
+
+    def test_a_command_without_its_shell_wrapper_with_output_and_exit(self):
+        ok, failed = tool_of(parse_codex(CODEX_ITEMS), 0), tool_of(parse_codex(CODEX_ITEMS), 1)
+        assert ok["command"] == "ls\npwd" and ok["title"] == "ls" and ok["output"] == "a\nb" and ok["status"] == "ok"
+        assert failed["status"] == "error"
+
+    def test_a_file_change_carries_its_diff(self):
+        tool = tool_of(parse_codex(CODEX_ITEMS), 2)
+        assert tool["title"] == "/p/notes.md" and "+new" in tool["diff"]
+
+    def test_a_tool_from_a_server(self):
+        tool = tool_of(parse_codex(CODEX_ITEMS), 3)
+        assert tool["name"] == "linear · get_issue" and "Court" in tool["output"]
 
 
 class TestPage:
