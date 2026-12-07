@@ -81,12 +81,11 @@ answering it.
 - **A calmer terminal view.** The queue was decluttered on 1 Dec; the
   terminal behind it still carries a crowded strip, a dozen keys and a loud
   send button (Gary, 1 Dec).
-- **A reading view in place of the terminal.** The agent's last message and
-  recent tool calls as wrapped text and collapsed blocks, built from the
-  agent's own session transcript rather than from terminal output. The raw
-  terminal stays one tap away for anything the reading view does not cover.
-  The transcript reader it needs exists since 2 Dec
-  (`backend/terminal/transcript.py`, used by the queue's cards).
+- **A reading view in place of the terminal.** Built 7 Dec 2026: [open] on
+  the phone opens a session as its conversation from the agent's transcript,
+  kept current, with the raw terminal behind [terminal]. See
+  [[../technical/core/frontend-architecture#MobileUI (`mobile.ts`)]]. Still
+  open: switching between sessions from the session strip goes to terminals.
 - **Pull request state.** Shipped 27 Nov 2026: the session strip shows the
   active session's pull request mark and the command menu each session's in
   words. See [[../technical/core/frontend-architecture#MobileUI (`mobile.ts`)]].
@@ -116,8 +115,8 @@ stay in that plan.
 
 **Decided (Gary, 27 Nov 2026).**
 
-- Default view: undecided until both exist. Build the reading view, show it
-  beside the terminal, and Gary picks.
+- Default view: the conversation (Gary, 7 Dec 2026, after the terminal view
+  "spaz[zed] out"), with the terminal one tap away.
 - The queue holds finished turns too, after every blocked session: blocked
   ones are quicker to deal with, so they come first.
 - Quick-draw is phone only for now. A desktop "next blocked tab" key is a
