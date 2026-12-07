@@ -144,6 +144,8 @@ export class MobileUI implements Component {
       onFontStep: (direction) => stepTerminalFontSize(direction),
       onRepaint: () => this.callbacks.onRepaint(),
       onKeyboardChange: (open) => this.callbacks.setKeyboardOpen(open),
+      // A reply being written holds its card: see QuickDrawScreen.setComposing.
+      onComposerChange: (hasText) => this.activeQueue?.setComposing(hasText),
     });
     this.toolbar.initialize();
 

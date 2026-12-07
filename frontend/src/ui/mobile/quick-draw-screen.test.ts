@@ -178,7 +178,8 @@ describe("answering from a card", () => {
     const { screen, onAnswer, set } = setup([claude], { p: DIALOG });
     settle();
     const stale = answerRow(screen, "3");
-    set([claude]);
+    set([{ ...claude, message: "Bash: something else" }]);
+    expect(answerRow(screen, "3")).not.toBe(stale);
     stale.click();
     expect(onAnswer).not.toHaveBeenCalled();
   });
@@ -248,6 +249,46 @@ describe("answering from a card", () => {
     no.click();
     expect(onAnswer).not.toHaveBeenCalled();
     expect(answers(screen)[2]).toEqual(["3", "Yes, and always allow"]);
+  });
+});
+
+describe("redrawing", () => {
+  it("keeps the same rows when a refresh changes nothing on show, so a tap in progress lands", () => {
+    const { screen, set } = setup([claude, done], { p: DIALOG });
+    const row = answerRow(screen, "1");
+    const scroll = screen.element.querySelector(".quick-draw-scroll");
+    set([claude, done]);
+    expect(answerRow(screen, "1")).toBe(row);
+    expect(screen.element.querySelector(".quick-draw-scroll")).toBe(scroll);
+  });
+
+  it("updates how long each has waited without rebuilding the rows", () => {
+    vi.setSystemTime(new Date(100_000));
+    const { screen, set } = setup([{ ...claude, attentionAt: 90 }], { p: DIALOG });
+    const row = answerRow(screen, "1");
+    const age = () => screen.element.querySelector(".quick-draw-card .quick-draw-what")!.textContent;
+    const before = age();
+    vi.setSystemTime(new Date(130_000));
+    set([{ ...claude, attentionAt: 90 }]);
+    expect(answerRow(screen, "1")).toBe(row);
+    expect(age()).not.toBe(before);
+  });
+
+  it("still taps through to the answer after an unchanged refresh", () => {
+    const { screen, set, onAnswer } = setup([claude], { p: DIALOG });
+    settle();
+    const row = answerRow(screen, "3");
+    set([claude]);
+    row.click();
+    expect(onAnswer).toHaveBeenCalledWith("p", "3", "No");
+  });
+
+  it("rebuilds when what is shown changes", () => {
+    const { screen, set } = setup([claude], { p: DIALOG });
+    const row = answerRow(screen, "1");
+    set([{ ...claude, message: "Bash: rm -rf build" }]);
+    expect(answerRow(screen, "1")).not.toBe(row);
+    expect(screen.element.querySelector(".quick-draw-message")!.textContent).toBe("Bash: rm -rf build");
   });
 });
 
@@ -354,7 +395,8 @@ describe("replying to a finished turn from the queue", () => {
     id: "f", name: "padarax", attention: "idle", attentionAt: 3, message: "Tests pass; pushed the branch.",
   };
 
-  function withTarget(sessions: QueueCardSession[], screens: Record<string, string[]>) {
+  function withTarget(initial: QueueCardSession[], screens: Record<string, string[]>) {
+    let sessions = initial;
     const onReplyTarget = vi.fn();
     const screen = new QuickDrawScreen({
       getSessions: () => withScreens(sessions, screens),
@@ -365,7 +407,11 @@ describe("replying to a finished turn from the queue", () => {
       onReplyTarget,
     });
     screen.render();
-    return { screen, onReplyTarget };
+    const set = (next: QueueCardSession[]) => {
+      sessions = next;
+      screen.render();
+    };
+    return { screen, onReplyTarget, set };
   }
 
   it("shows the agent's closing message on the card", () => {
@@ -463,6 +509,53 @@ describe("replying to a finished turn from the queue", () => {
       screen.element.remove();
       host.remove();
     }
+  });
+
+  it("keeps the card being replied to while the reply is typed, even when its session wakes", () => {
+    const other = { ...done, id: "o", name: "airplai", attentionAt: 9 };
+    const { screen, set } = withTarget([finished, other], {});
+    screen.setComposing(true);
+    // The session starts working on its own: its wait is over.
+    set([{ ...finished, attention: "working", attentionAt: 50 }, other]);
+    const card = screen.element.querySelector<HTMLElement>(".quick-draw-card")!;
+    expect(card.dataset["session"]).toBe("f");
+    expect(card.querySelector(".quick-draw-mark")!.textContent).toBe("working now");
+    expect(screen.replyTarget()).toEqual({ id: "f", name: "padarax" });
+  });
+
+  it("keeps the card being replied to when a more urgent session arrives", () => {
+    const { screen, set } = withTarget([finished], {});
+    screen.setComposing(true);
+    set([finished, perm]);
+    expect(screen.element.querySelector<HTMLElement>(".quick-draw-card")!.dataset["session"]).toBe("f");
+    expect(screen.replyTarget()).toEqual({ id: "f", name: "padarax" });
+  });
+
+  it("keeps the card while its reply is on the way and when it fails, even if its session woke", () => {
+    const other = { ...done, id: "o", name: "airplai", attentionAt: 9 };
+    const { screen, set } = withTarget([finished, other], {});
+    screen.setComposing(true);
+    screen.replySending("f");
+    screen.setComposing(false);
+    set([{ ...finished, attention: "working", attentionAt: 50 }, other]);
+    expect(screen.replyTarget()).toEqual({ id: "f", name: "padarax" });
+    screen.replyFailed("f", "no answer from CADE");
+    const card = screen.element.querySelector<HTMLElement>(".quick-draw-card")!;
+    expect(card.dataset["session"]).toBe("f");
+    expect(card.querySelector(".quick-draw-notice")!.textContent).toContain("no answer from CADE");
+    expect(screen.replyTarget()).toEqual({ id: "f", name: "padarax" });
+    screen.replied("f");
+    expect(screen.replyTarget()).toEqual({ id: "o", name: "airplai" });
+  });
+
+  it("lets the card go once the reply box is empty again", () => {
+    const other = { ...done, id: "o", name: "airplai", attentionAt: 9 };
+    const { screen, set } = withTarget([finished, other], {});
+    screen.setComposing(true);
+    set([{ ...finished, attention: "working", attentionAt: 50 }, other]);
+    screen.setComposing(false);
+    expect(screen.element.querySelector<HTMLElement>(".quick-draw-card")!.dataset["session"]).toBe("o");
+    expect(screen.replyTarget()).toEqual({ id: "o", name: "airplai" });
   });
 
   it("stops taking replies when it is closed", () => {

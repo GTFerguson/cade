@@ -53,12 +53,15 @@ export interface TouchToolbarCallbacks {
   onRepaint: () => void;
   /** The on-screen keyboard opened or closed. */
   onKeyboardChange?: (open: boolean) => void;
+  /** The composer started or stopped holding text: a prompt is being written. */
+  onComposerChange?: (hasText: boolean) => void;
 }
 
 export class TouchToolbar implements Component {
   private toolbar: HTMLElement;
   private cmdButton: HTMLButtonElement | null = null;
   private composer: HTMLTextAreaElement | null = null;
+  private composerHadText = false;
   private resizeTimer: number | null = null;
   private boundViewportResize: () => void;
   private prevVvHeight = 0;
@@ -105,7 +108,10 @@ export class TouchToolbar implements Component {
     input.setAttribute("spellcheck", "false");
     input.setAttribute("enterkeyhint", "send");
     input.setAttribute("aria-label", "prompt");
-    input.addEventListener("input", () => this.autosize());
+    input.addEventListener("input", () => {
+      this.autosize();
+      this.reportComposer();
+    });
     input.addEventListener("keydown", (e) => this.handleComposerKey(e));
     this.composer = input;
 
@@ -195,6 +201,14 @@ export class TouchToolbar implements Component {
     if (recalled) this.composer.dataset["recalled"] = "1";
     else delete this.composer.dataset["recalled"];
     this.autosize();
+    this.reportComposer();
+  }
+
+  private reportComposer(): void {
+    const hasText = (this.composer?.value.trim() ?? "") !== "";
+    if (hasText === this.composerHadText) return;
+    this.composerHadText = hasText;
+    this.callbacks.onComposerChange?.(hasText);
   }
 
   /**

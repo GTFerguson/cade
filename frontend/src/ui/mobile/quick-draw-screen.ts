@@ -115,6 +115,9 @@ export const CARD_SETTLE_MS = 500;
 /** How long a session that joins the queue while it shows is marked "new". */
 export const ARRIVAL_MARK_MS = 5000;
 
+/** A waiting time in the drawn rows; it ticks on every refresh, so redraws ignore it. */
+const AGE_SPAN = /<span class="quick-draw-age">[^<]*<\/span>/g;
+
 /** MenuNav's index when no row is selected: Enter then selects nothing. */
 const NO_SELECTION = -1;
 
@@ -150,6 +153,12 @@ export class QuickDrawScreen implements MobileScreen {
   private shownKey: string | null = null;
   private dealtAt = 0;
   private replyTo: { id: string; name: string } | null = null;
+  /** The composer holds text: the card in hand is being replied to and must not change. */
+  private composing = false;
+  /** The session on the card in hand as last drawn, for holding it once it stops waiting. */
+  private hand: QueueCardSession | null = null;
+  /** What the body last showed, less the waiting times, to skip redraws that change nothing. */
+  private shownSignature: string | null = null;
   /** A reply on its way to a session, or one that did not get there and why. */
   private replyState = new Map<string, { sending: true } | { sending: false; reason: string }>();
   /** Why an answer picked on a session's card did not go in, by session id. */
@@ -222,9 +231,44 @@ export class QuickDrawScreen implements MobileScreen {
     if (held > 0) dealt.unshift(...dealt.splice(held, 1));
     const skipped = queue.filter((c) => this.skipped.has(waitKey(c.session)));
 
+    // A reply being typed, sent or refused keeps its card, whatever the queue
+    // does meanwhile: the session may start working on its own (an agent
+    // woken by a finished background task), and dealing the next card would
+    // send the text, or put a refused reply back, against another session.
+    let handMark: string | null = null;
+    const handId = this.hand?.id;
+    const replying = handId !== undefined && (this.composing || this.replyState.has(handId));
+    if (replying && this.replyTo && this.hand && handId === this.replyTo.id) {
+      const id = this.replyTo.id;
+      const still = dealt.findIndex((c) => c.session.id === id && c.kind === "finished");
+      if (still >= 0) {
+        dealt.unshift(...dealt.splice(still, 1));
+      } else {
+        const now = this.callbacks.getSessions().find((s) => s.id === id);
+        handMark = now ? "working now" : "ended";
+        const others = dealt.filter((c) => c.session.id !== id);
+        dealt.length = 0;
+        dealt.push(
+          {
+            session: {
+              ...(now ?? this.hand),
+              ...(this.hand.attentionAt !== undefined && { attentionAt: this.hand.attentionAt }),
+            },
+            kind: "finished",
+          },
+          ...others,
+        );
+      }
+    }
+
     const top = dealt[0];
     this.header.textContent = queue.length > 0 ? `[ queue · ${queue.length} ]` : "[ queue ]";
-    this.body.innerHTML = "";
+    // Built aside and swapped in only if it differs from what shows: the queue
+    // is refreshed many times a minute, and rebuilding unchanged rows would
+    // drop a tap in progress and reset a scroll under the finger.
+    const shown = this.body;
+    const previous = { optionEls: this.optionEls, actions: this.actions };
+    this.body = document.createElement("div");
     this.optionEls = [];
     this.actions = [];
 
@@ -245,8 +289,24 @@ export class QuickDrawScreen implements MobileScreen {
       this.renderWaiting(stack, c.session, c.kind, this.skipped.has(waitKey(c.session)), now);
     }
 
-    if (top) this.renderCard(top.session, top.kind, now);
+    if (top) this.renderCard(top.session, top.kind, now, handMark);
     else this.renderEmpty(stack, skipped.length);
+    this.hand = top?.session ?? null;
+
+    const built = this.body;
+    this.body = shown;
+    const signature = built.innerHTML.replace(AGE_SPAN, "");
+    if (signature === this.shownSignature) {
+      this.optionEls = previous.optionEls;
+      this.actions = previous.actions;
+      const ages = built.querySelectorAll(".quick-draw-age");
+      shown.querySelectorAll(".quick-draw-age").forEach((el, i) => {
+        el.textContent = ages[i]?.textContent ?? el.textContent;
+      });
+    } else {
+      shown.replaceChildren(...built.childNodes);
+      this.shownSignature = signature;
+    }
 
     // Only a finished turn takes typed text: on a dialog, letters are the
     // dialog's own shortcuts ("y" approves in Codex), so it keeps its buttons.
@@ -303,7 +363,7 @@ export class QuickDrawScreen implements MobileScreen {
       `${escapeHtml(session.name)}</span>` +
       `<span class="quick-draw-what">` +
       (mark ? `<span class="quick-draw-mark" data-mark="${mark}">${mark}</span> · ` : "") +
-      `${KIND_SAYS[kind]}${waited ? ` · ${waited}` : ""}</span>`;
+      `${KIND_SAYS[kind]}${waited ? ` · <span class="quick-draw-age">${waited}</span>` : ""}</span>`;
     return line;
   }
 
@@ -347,7 +407,7 @@ export class QuickDrawScreen implements MobileScreen {
    * leading to it with what is asked last, then its answers and
    * [open] / [next], together.
    */
-  private renderCard(session: QueueCardSession, kind: CardKind, now: number): void {
+  private renderCard(session: QueueCardSession, kind: CardKind, now: number, handMark: string | null): void {
     const current = document.createElement("div");
     current.className = "quick-draw-current";
     this.body.appendChild(current);
@@ -358,7 +418,7 @@ export class QuickDrawScreen implements MobileScreen {
     card.dataset["session"] = session.id;
     const reply = this.replyState.get(session.id);
     const refused = this.answerRefused.get(session.id);
-    const mark = reply ? (reply.sending ? "sending" : "not sent") : refused ? "not answered" : null;
+    const mark = reply ? (reply.sending ? "sending" : "not sent") : refused ? "not answered" : handMark;
     card.appendChild(this.headerLine(session, kind, now, mark));
 
     const scroll = document.createElement("div");
@@ -495,6 +555,17 @@ export class QuickDrawScreen implements MobileScreen {
     h.start = page.start;
     h.loading = false;
     this.render();
+  }
+
+  /**
+   * The composer started or stopped holding text. While it holds some, the
+   * card in hand is the one being replied to and stays, so the reply goes
+   * where it was started.
+   */
+  setComposing(on: boolean): void {
+    if (on === this.composing) return;
+    this.composing = on;
+    if (!on) this.render();
   }
 
   /** The session a reply typed now would go to, or null when the card in hand takes none. */
