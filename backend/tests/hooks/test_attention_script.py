@@ -98,3 +98,10 @@ def test_hooks_say_where_the_conversation_is(tmp_path: Path):
 def test_codex_says_its_thread(tmp_path: Path):
     posted = _run_hook(tmp_path, {"type": "agent-turn-complete", "thread-id": "abc-123"})
     assert posted["thread_id"] == "abc-123"
+
+
+def test_the_script_compiles_and_tells_a_shared_codex_server_from_a_terminal():
+    # A hook run from this test has no Codex app-server above it.
+    scope: dict = {"__name__": "attention_hook_under_test"}
+    exec(compile(ATTENTION_SCRIPT, "attention.py", "exec"), scope)
+    assert scope["run_by_shared_server"]() is False

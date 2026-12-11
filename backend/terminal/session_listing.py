@@ -7,6 +7,7 @@ way to find the sessions already running here. This listing is what a phone
 
 from __future__ import annotations
 
+from backend.terminal.attention import current_title
 from backend.terminal.sessions import PTYSession, SessionRegistry
 
 
@@ -24,6 +25,11 @@ def describe_session(session: PTYSession, agent_id: str) -> dict:
     return {
         "id": session.id,
         "label": session.label,
+        "labelCustom": session.label_custom,
+        # The agent's own name for the session, read from its terminal here
+        # rather than by a client: a client only sees the titles set while
+        # it is attached.
+        "title": current_title(session),
         "group": session.group,
         "projectPath": str(session.project_path),
         "agent": session.agent or agent_id,

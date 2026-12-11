@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -29,6 +29,11 @@ from backend.terminal.attention import (
     is_user_typing,
     next_attention,
     resolve_session,
+    session_name,
+    session_title,
+    title_in_output,
+    title_names_thread,
+    bind_codex_thread,
     title_transition,
 )
 from backend.terminal.sessions import PTYSession
@@ -347,6 +352,108 @@ class TestResolve:
         assert resolve_session([a, b], None, str(temp_dir)) is None
 
 
+class TestResolveCodexThread:
+    """Codex can run every thread in one server, which runs the hook with the
+    environment of the session that started it: the thread says which
+    session, the injected id does not."""
+
+    def sessions(self, temp_dir: Path):
+        a = PTYSession(id="a", project_path=temp_dir, agent_title="Review box score | proj")
+        b = PTYSession(id="b", project_path=temp_dir, agent_title="Fix shooter latency | proj")
+        c = PTYSession(id="c", project_path=temp_dir)
+        return a, b, c
+
+    def test_the_session_titled_with_the_thread_wins_over_the_injected_id(self, temp_dir: Path):
+        a, b, c = self.sessions(temp_dir)
+        found = resolve_session([a, b, c], "a", str(temp_dir), "t-2", "Fix shooter latency")
+        assert found is b
+
+    def test_a_dead_injected_id_and_a_shared_folder_still_resolve(self, temp_dir: Path):
+        a, b, c = self.sessions(temp_dir)
+        assert resolve_session([a, b, c], "gone", str(temp_dir), "t-1", "Review box score") is a
+
+    def test_a_session_known_to_run_the_thread_is_found_without_a_title(self, temp_dir: Path):
+        a, b, c = self.sessions(temp_dir)
+        c.codex_thread_id = "t-3"
+        assert resolve_session([a, b, c], None, str(temp_dir), "t-3", None) is c
+
+    def test_two_sessions_showing_the_thread_resolve_nothing(self, temp_dir: Path):
+        a, b, c = self.sessions(temp_dir)
+        b.agent_title = a.agent_title
+        assert resolve_session([a, b, c], None, str(temp_dir), "t-1", "Review box score") is None
+
+    def test_a_title_in_another_project_is_not_matched(self, temp_dir: Path):
+        other = temp_dir / "other"
+        other.mkdir()
+        a = PTYSession(id="a", project_path=other, agent_title="Review box score | other")
+        b = PTYSession(id="b", project_path=temp_dir)
+        c = PTYSession(id="c", project_path=temp_dir)
+        assert resolve_session([a, b, c], None, str(temp_dir), "t-1", "Review box score") is None
+
+    def test_a_label_is_too_stale_to_place_a_thread_by(self, temp_dir: Path):
+        a = PTYSession(id="a", project_path=temp_dir, label="Review box score | proj")
+        b = PTYSession(id="b", project_path=temp_dir)
+        assert resolve_session([a, b], None, str(temp_dir), "t-1", "Review box score") is None
+
+    def test_binding_a_thread_takes_it_from_any_other_session(self, temp_dir: Path):
+        a, b, _ = self.sessions(temp_dir)
+        a.codex_thread_id = "t-1"
+        bind_codex_thread([a, b], b, "t-1")
+        assert (a.codex_thread_id, b.codex_thread_id) == (None, "t-1")
+
+
+class TestSessionTitle:
+    @pytest.mark.parametrize(
+        ("raw", "name"),
+        [
+            ("\u2733 Fix the login bug", "Fix the login bug"),
+            ("[ ! ] Action Required | Review maker shots | airplai", "Review maker shots | airplai"),
+            ("Action Required: Review maker shots", "Review maker shots"),
+            ("Action required items for launch", "Action required items for launch"),
+            ("[ . ] Action Required", None),
+            ("gary@box: ~/projects/cade", None),
+            ("~/projects/cade", None),
+            ("Claude Code", None),
+            ("  ", None),
+        ],
+    )
+    def test_reads_the_name_out_of_a_terminal_title(self, raw, name):
+        assert session_title(raw) == name
+
+    def test_a_cut_thread_name_still_matches_its_title(self):
+        assert title_names_thread("Review maker shoo\u2026 | airplai", "Review maker shooter handoff")
+        assert title_names_thread("Review maker shots | airplai", "review maker shots")
+        assert not title_names_thread("Review maker shots | airplai", "Review maker")
+        assert not title_names_thread("Review maker shots | airplai", "")
+
+    def test_the_backend_follows_the_title_and_keeps_it_through_a_prompt(self, temp_dir: Path):
+        session = PTYSession(id="s", project_path=temp_dir)
+        terminal = session.add_terminal(SessionKey.CLAUDE, make_pty())
+        with patch("backend.terminal.attention.announce_attention", new=MagicMock()), \
+                patch("backend.terminal.attention.asyncio.create_task", new=MagicMock()):
+            terminal.title_watch.feed("\x1b]0;Review maker shots | airplai\x07")
+            assert session.agent_title == "Review maker shots | airplai"
+            terminal.title_watch.feed("\x1b]0;[ ! ] Action Required\x07")
+            assert session.agent_title == "Review maker shots | airplai"
+            terminal.title_watch.feed("\x1b]0;[ ! ] Action Required | Fix latency | airplai\x07")
+            assert session.agent_title == "Fix latency | airplai"
+
+    def test_the_name_is_found_again_in_kept_output(self):
+        chunks = ["text \x1b]0;First name\x07 more", "\x1b]0;Second", " name\x07", "\x1b]0;[ ! ] Action Required\x07"]
+        assert title_in_output(chunks) == "Second name"
+        assert title_in_output(["no titles here"]) is None
+
+    def test_a_session_is_called_by_the_users_name_then_the_agents_then_the_folder(self, temp_dir: Path):
+        s = PTYSession(id="s", project_path=temp_dir)
+        assert session_name(s) == temp_dir.name
+        s.label = "Action Required | Stale name"
+        assert session_name(s) == "Stale name"
+        s.agent_title = "Fresh name"
+        assert session_name(s) == "Fresh name"
+        s.label, s.label_custom = "mine", True
+        assert session_name(s) == "mine"
+
+
 class TestApply:
     def test_reports_change_only_when_state_moves(self, temp_dir: Path):
         s = PTYSession(id="a", project_path=temp_dir)
@@ -393,6 +500,20 @@ class TestRename:
         handler = attach_handler(session, temp_dir)
         handler._handle_set_label({"label": "   "})
         assert session.label is None
+
+
+    def test_a_typed_name_is_not_replaced_by_a_title_another_device_read(self, temp_dir: Path):
+        session = PTYSession(id="s", project_path=temp_dir)
+        session.add_terminal(SessionKey.CLAUDE, make_pty())
+        handler = attach_handler(session, temp_dir)
+        handler._handle_set_label({"label": "mine", "labelCustom": True})
+        assert (session.label, session.label_custom) == ("mine", True)
+        handler._handle_set_label({"label": "Review maker shots", "labelCustom": False})
+        assert (session.label, session.label_custom) == ("mine", True)
+        handler._handle_set_label({"label": "airplai"})
+        assert (session.label, session.label_custom) == ("mine", True)
+        handler._handle_set_label({"label": "renamed", "labelCustom": True})
+        assert session.label == "renamed"
 
 
 class TestHandler:
@@ -453,6 +574,33 @@ class TestRoute:
         client, _ = api_client
         res = client.post("/api/sessions/attention", json={"session_id": "nope", "event": "Stop"})
         assert res.status_code == 404
+
+    def test_a_codex_turn_reaches_its_own_session_among_several_in_a_project(
+        self, api_client, temp_dir: Path, monkeypatch
+    ):
+        # Codex ran the hook from its shared server: the injected id is a
+        # session that has closed, and three sessions share the folder.
+        client, registry = api_client
+        codex = temp_dir / "codex-home"
+        codex.mkdir()
+        (codex / "session_index.jsonl").write_text(
+            '{"id": "t-1", "thread_name": "Review box score"}\n'
+            '{"id": "t-2", "thread_name": "Fix shooter latency"}\n'
+        )
+        monkeypatch.setenv("CODEX_HOME", str(codex))
+        a = PTYSession(id="a", project_path=temp_dir, agent_title="Review box score | proj")
+        b = PTYSession(id="b", project_path=temp_dir, agent_title="Fix shooter latency | proj")
+        c = PTYSession(id="c", project_path=temp_dir)
+        registry._sessions.update(a=a, b=b, c=c)
+
+        with patch("backend.push.PushService.send", new_callable=AsyncMock):
+            res = client.post("/api/sessions/attention", json={
+                "session_id": "closed-long-ago", "cwd": str(temp_dir), "event": "agent-turn-complete",
+                "thread_id": "t-2", "message": "Latency is fixed.",
+            })
+        assert res.status_code == 200
+        assert (b.attention, b.attention_message, b.codex_thread_id) == (IDLE, "Latency is fixed.", "t-2")
+        assert (a.attention, a.codex_thread_id, c.attention) == (None, None, None)
 
     def test_sets_state_and_pushes_for_needs_input(self, api_client, temp_dir: Path):
         client, registry = api_client

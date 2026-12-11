@@ -146,6 +146,8 @@ export interface SetProjectMessage extends BaseMessage {
   type: "set-project";
   path: string;
   sessionId?: string;
+  /** Whether `label` is a name the user typed rather than the agent's title. */
+  labelCustom?: boolean;
   /**
    * Set when reloading this page would fetch a newer frontend, i.e. the
    * backend serves it. The server then reports its build id, and a change
@@ -230,6 +232,10 @@ export interface LiveTerminalInfo {
 export interface LiveSessionInfo {
   id: string;
   label: string | null;
+  /** Whether the label is a name the user typed. Absent from older backends. */
+  labelCustom?: boolean;
+  /** The agent's name for the session, read from its terminal by the backend. Absent from older backends. */
+  title?: string | null;
   /** Name of the session's tab group. Absent from backends that predate groups. */
   group?: string | null;
   projectPath: string;

@@ -123,10 +123,11 @@ describe("set-project handshake", () => {
 describe("renaming a session", () => {
   it("sends the new label to the backend", () => {
     const { client, socket } = connectedClient();
-    client.sendSetLabel("api server");
+    client.sendSetLabel("api server", true);
     expect(socket.sent.map((m) => JSON.parse(m))).toContainEqual({
       type: MessageType.SET_LABEL,
       label: "api server",
+      labelCustom: true,
     });
   });
 });

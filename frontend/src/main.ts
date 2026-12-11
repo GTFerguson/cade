@@ -339,7 +339,9 @@ class App {
 
     this.tabBar.on("tab-rename", ({ tabId, name }) => {
       const tab = this.tabManager.renameTab(tabId, name);
-      tab?.ws.sendSetLabel(tabDisplayName(tab));
+      // A cleared name is sent blank, which drops the typed name on the
+      // backend too; the agent's title names the session again everywhere.
+      tab?.ws.sendSetLabel(tab.customName ? tab.name : "", tab.customName === true);
       this.mobileUI?.refresh();
     });
 
@@ -674,7 +676,7 @@ class App {
     context.setOnAgentTitle((raw) => {
       const changed = this.tabManager.setAgentTitle(tab.id, sessionTitleFromTerminal(raw));
       if (changed) {
-        changed.ws.sendSetLabel(tabDisplayName(changed));
+        changed.ws.sendSetLabel(tabDisplayName(changed), false);
         this.mobileUI?.refresh();
       }
     });
@@ -946,7 +948,13 @@ class App {
       // own choice alone, where an empty one would overwrite it.
       tab.ws.sendSetProject(tab.projectPath, {
         sessionId: tab.id,
-        label: tabDisplayName(tab),
+        // A tab that knows neither a typed name nor the agent's title has
+        // nothing to say: its folder name would replace a better one that
+        // another device reported.
+        ...((tab.customName || tab.agentTitle) && {
+          label: tabDisplayName(tab),
+          labelCustom: tab.customName === true,
+        }),
         ...(matches && this.dashboardOverride && { dashboardFile: this.dashboardOverride }),
         ...(matches && this.providerOverride && { providerOverride: this.providerOverride }),
         ...(tab.initialPrompt && { initialPrompt: tab.initialPrompt }),
@@ -1316,6 +1324,7 @@ class App {
       session.projectPath,
       session.label,
       session.group,
+      { labelCustom: session.labelCustom, title: session.title },
     );
     this.tabManager.switchTab(tab.id);
   }
@@ -1626,6 +1635,7 @@ class App {
           session.projectPath,
           session.label,
           session.group,
+          { labelCustom: session.labelCustom, title: session.title },
         );
         this.tabManager.switchTab(adopted.id);
       },

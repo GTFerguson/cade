@@ -241,6 +241,8 @@ class SessionHandoff:
     attention_kind: str | None = None
     transcript_path: str | None = None
     codex_thread_id: str | None = None
+    label_custom: bool = False
+    agent_title: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -258,6 +260,8 @@ class SessionHandoff:
             "attention_kind": self.attention_kind,
             "transcript_path": self.transcript_path,
             "codex_thread_id": self.codex_thread_id,
+            "label_custom": self.label_custom,
+            "agent_title": self.agent_title,
             "terminals": [t.to_dict() for t in self.terminals],
         }
 
@@ -278,6 +282,8 @@ class SessionHandoff:
             attention_kind=d.get("attention_kind"),
             transcript_path=d.get("transcript_path"),
             codex_thread_id=d.get("codex_thread_id"),
+            label_custom=d.get("label_custom") is True,
+            agent_title=d.get("agent_title"),
             terminals=[TerminalHandoff.from_dict(t) for t in d.get("terminals", [])],
         )
 
@@ -365,6 +371,8 @@ async def export_sessions(registry: SessionRegistry) -> list[SessionHandoff]:
             attention_kind=session.attention_kind,
             transcript_path=session.transcript_path,
             codex_thread_id=session.codex_thread_id,
+            label_custom=session.label_custom,
+            agent_title=session.agent_title,
         )
         for key, terminal in session.terminals.items():
             descriptor = terminal.pty.handoff_descriptor()
@@ -396,6 +404,7 @@ def import_sessions(manifest: Manifest, registry: SessionRegistry) -> int:
     """
     from collections import deque
 
+    from backend.terminal.attention import title_in_output
     from backend.terminal.pty import PTYManager
     from backend.terminal.sessions import PTYSession
 
@@ -416,6 +425,8 @@ def import_sessions(manifest: Manifest, registry: SessionRegistry) -> int:
             attention_kind=item.attention_kind,
             transcript_path=item.transcript_path,
             codex_thread_id=item.codex_thread_id,
+            label_custom=item.label_custom,
+            agent_title=item.agent_title,
         )
         for term in item.terminals:
             if not _fd_is_open(term.master_fd):
@@ -431,6 +442,10 @@ def import_sessions(manifest: Manifest, registry: SessionRegistry) -> int:
             state.scrollback_size = sum(len(chunk) for _, chunk in term.scrollback)
             state.last_seq = term.last_seq
             state.exited = term.exited
+            # A session handed over by a build that did not follow titles
+            # has its name only in the output kept for replay.
+            if state.title_watch is not None and session.agent_title is None:
+                session.agent_title = title_in_output(chunk for _, chunk in term.scrollback)
             if term.size:
                 state.size = TerminalSize(cols=term.size["cols"], rows=term.size["rows"])
             state.ensure_reader()

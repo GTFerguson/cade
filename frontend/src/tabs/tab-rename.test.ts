@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { TabManager } from "./tab-manager";
+import { tabDisplayName } from "./session-title";
 
 const savedTabs = () =>
   (JSON.parse(localStorage.getItem(Object.keys(localStorage)[0]!)!) as {
@@ -56,9 +57,37 @@ describe("renaming a tab", () => {
     expect(tab.name).toBe("other");
   });
 
-  it("treats an adopted session's own label as a chosen name", () => {
-    const tab = manager.adoptSession("s1", "/home/me/projects/cade", "release prep");
+  it("keeps a name someone typed for an adopted session", () => {
+    const tab = manager.adoptSession("s1", "/home/me/projects/cade", "release prep", null, { labelCustom: true });
     manager.updateTabPath(tab.id, "/home/me/projects/other");
     expect(tab.name).toBe("release prep");
+    expect(tab.customName).toBe(true);
+  });
+
+  it("does not take an adopted session's agent title as a typed name", () => {
+    // Taken as typed, the tab stopped following its agent for good and
+    // reported the old title back to the backend on every reconnect.
+    const tab = manager.adoptSession("s2", "/home/me/projects/cade", "Action Required | Review shots | cade", null, {
+      labelCustom: false,
+    });
+    expect(tab.customName).toBeUndefined();
+    expect(tabDisplayName(tab)).toBe("Review shots | cade");
+    manager.setAgentTitle(tab.id, "Fix latency | cade");
+    expect(tabDisplayName(tab)).toBe("Fix latency | cade");
+  });
+
+  it("prefers the title the backend read over a label for an adopted session", () => {
+    const tab = manager.adoptSession("s3", "/home/me/projects/cade", "old name", null, { title: "New name" });
+    expect(tabDisplayName(tab)).toBe("New name");
+  });
+
+  it("drops a typed name when it is cleared, and follows the agent again", () => {
+    const tab = manager.createTab("/home/me/projects/cade");
+    manager.renameTab(tab.id, "mine");
+    manager.setAgentTitle(tab.id, "Fix latency");
+    expect(tabDisplayName(tab)).toBe("mine");
+    expect(manager.renameTab(tab.id, "  ")).toBe(tab);
+    expect(tab.customName).toBeUndefined();
+    expect(tabDisplayName(tab)).toBe("Fix latency");
   });
 });

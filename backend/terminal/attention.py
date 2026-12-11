@@ -61,6 +61,88 @@ _PARTIAL_TITLE = re.compile(r"\x1b(?:\](?:[02](?:;[^\x07\x1b]*\x1b?)?)?)?\Z")
 MAX_PARTIAL_TITLE = 512
 
 
+# A shell's own title ("user@host: ~/dir", or a bare path) names no session.
+_SHELL_TITLE = re.compile(r"^(?:[\w.-]+@[\w.-]+\s*:|~|/|[A-Za-z]:\\)")
+# Titles that only name the program say less than the project folder does.
+_PROGRAM_TITLES = frozenset({
+    "claude", "claude code", "codex", "codex cli", "openai codex",
+    "bash", "zsh", "fish", "sh", "tmux", "terminal",
+})
+# The status glyph or spinner frame an agent puts in front of its title.
+_TITLE_GLYPHS = re.compile(r"^[\W_]+")
+_PROMPT_MARKER = re.compile(
+    rf"^{re.escape(CODEX_PROMPT_TITLE)}\s*(?:$|[^\w\s]+\s*)", re.IGNORECASE
+)
+
+
+def session_title(raw: str) -> str | None:
+    """The session name a terminal title carries, or None when it has none.
+
+    The same reading the tab bar makes (frontend/src/tabs/session-title.ts):
+    the glyph in front and Codex's approval marker are the session's state,
+    not its name.
+    """
+    trimmed = raw.strip()
+    if not trimmed or _SHELL_TITLE.match(trimmed):
+        return None
+    title = _PROMPT_MARKER.sub("", _TITLE_GLYPHS.sub("", trimmed), count=1).strip()
+    if not title or title.lower() in _PROGRAM_TITLES:
+        return None
+    return title
+
+
+def current_title(session) -> str | None:
+    """The agent's name for the session, to show: from its terminal, else
+    from the title a client last reported as the label.
+
+    The label can be long out of date (a tab that stopped following its
+    agent keeps reporting the name it had), so it is good enough to show
+    and never used to decide which thread a session runs.
+    """
+    if session.agent_title:
+        return session.agent_title
+    if session.label and not session.label_custom:
+        return session_title(session.label)
+    return None
+
+
+def title_in_output(chunks) -> str | None:
+    """The last session name set by the titles in a terminal's kept output."""
+    scanner = TitleScanner()
+    name = None
+    for chunk in chunks:
+        for title in scanner.feed(chunk):
+            name = session_title(title) or name
+    return name
+
+
+def session_name(session) -> str:
+    """What the session is called: the user's name for it, else the agent's,
+    else its project folder."""
+    if session.label and session.label_custom:
+        return session.label
+    return current_title(session) or session.label or session.project_path.name
+
+
+def title_names_thread(title: str, thread_name: str) -> bool:
+    """Whether a terminal title shows a Codex thread's name.
+
+    Codex sets the title to its items (thread name, project) joined by a
+    separator, and may cut a long name short with an ellipsis.
+    """
+    wanted = thread_name.strip().lower()
+    if not wanted:
+        return False
+    for part in re.split(r"\s+[|\u2502\u00b7\u2014-]\s+", title):
+        part = part.strip().lower()
+        if part == wanted:
+            return True
+        cut = part.rstrip("\u2026.")
+        if cut != part and len(cut) >= 8 and wanted.startswith(cut):
+            return True
+    return False
+
+
 class TitleScanner:
     """Pulls terminal titles out of PTY output, across chunk boundaries."""
 
@@ -238,26 +320,61 @@ def attention_after_keystroke(current: str | None) -> str | None:
     return WORKING if current == WORKING else CLEAR
 
 
-def resolve_session(sessions: list, session_id: str | None, cwd: str | None):
+def resolve_session(
+    sessions: list,
+    session_id: str | None,
+    cwd: str | None,
+    thread_id: str | None = None,
+    thread_name: str | None = None,
+):
     """Find the session a hook is talking about.
 
-    Prefer the id CADE injected into the agent's environment. Fall back to
-    the project directory when exactly one live session runs there, which
-    covers agents launched without the env (a plain shell) and Codex notify.
+    A Codex hook names its thread, and the thread is looked for first: Codex
+    can run every thread on the machine in one background server, whose
+    environment is that of whichever session happened to start it, so the id
+    CADE injected says nothing about which session the hook is for. The
+    session showing the thread's name in its terminal title is the one; a
+    session already known to run the thread is next.
+
+    Otherwise prefer the id CADE injected into the agent's environment, and
+    fall back to the project directory when exactly one live session runs
+    there, which covers agents launched without the env (a plain shell).
     """
-    if session_id:
-        for s in sessions:
-            if s.id == session_id:
-                return s
+    target = None
     if cwd:
         try:
             target = Path(cwd).resolve()
         except OSError:
-            return None
-        matches = [s for s in sessions if s.project_path.resolve() == target]
-        if len(matches) == 1:
-            return matches[0]
+            target = None
+    here = [s for s in sessions if target is not None and s.project_path.resolve() == target]
+
+    if thread_id:
+        if thread_name:
+            pool = here if target is not None else sessions
+            shown = [
+                s for s in pool
+                if s.agent_title and title_names_thread(s.agent_title, thread_name)
+            ]
+            if len(shown) == 1:
+                return shown[0]
+        running = [s for s in sessions if s.codex_thread_id == thread_id]
+        if len(running) == 1:
+            return running[0]
+    if session_id:
+        for s in sessions:
+            if s.id == session_id:
+                return s
+    if len(here) == 1:
+        return here[0]
     return None
+
+
+def bind_codex_thread(sessions: list, session, thread_id: str) -> None:
+    """Record that `session` runs a Codex thread, and that no other does."""
+    for other in sessions:
+        if other is not session and other.codex_thread_id == thread_id:
+            other.codex_thread_id = None
+    session.codex_thread_id = thread_id
 
 
 def attention_message(session) -> dict:
@@ -333,7 +450,7 @@ async def push_attention(session) -> None:
     from backend.config import get_config
     from backend.push import get_push_service
 
-    label = session.label or session.project_path.name
+    label = session_name(session)
     await get_push_service().send({
         "title": f"{label}: needs you" if session.attention == NEEDS_INPUT else f"{label}: done",
         "body": (session.attention_message or "")[:200],
@@ -358,6 +475,11 @@ class AgentTitleWatch:
 
     def feed(self, data: str) -> None:
         for title in self._scanner.feed(data):
+            # A title that is only the approval marker, or a shell's own,
+            # names nothing: the last name stands until the agent sets one.
+            name = session_title(title)
+            if name is not None:
+                self._session.agent_title = name
             was_prompting = self._prompting
             self._prompting, state = title_transition(was_prompting, title, self._session.attention)
             if state is False:

@@ -386,10 +386,85 @@ def find_codex_rollout(thread_id: str) -> Path | None:
     return matches[-1] if matches else None
 
 
-def session_transcript(session) -> tuple[Path, str] | None:
-    """Where a session's agent keeps its transcript, and which format it is in."""
+def _codex_thread_names() -> dict[str, str]:
+    """Every Codex thread's current name, by thread id.
+
+    Codex appends a line to its index each time a thread is named, so the
+    last line for a thread is its name now.
+    """
+    index = codex_sessions_dir().parent / "session_index.jsonl"
+    names: dict[str, str] = {}
+    try:
+        with index.open(encoding="utf-8", errors="replace") as f:
+            for line in f:
+                try:
+                    entry = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(entry, dict):
+                    continue
+                thread, name = entry.get("id"), entry.get("thread_name")
+                if isinstance(thread, str) and isinstance(name, str) and name.strip():
+                    names[thread] = name.strip()
+    except OSError:
+        pass
+    return names
+
+
+def codex_thread_name(thread_id: str) -> str | None:
+    """The name Codex gave a thread, which it also shows in the terminal title."""
+    return _codex_thread_names().get(thread_id)
+
+
+def _rollout_cwd(rollout: Path) -> str | None:
+    """The directory a Codex thread was started in, from its rollout's first record."""
+    try:
+        with rollout.open(encoding="utf-8", errors="replace") as f:
+            meta = json.loads(f.readline())
+        return meta.get("payload", {}).get("cwd")
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def codex_thread_shown(title: str, project_path: Path) -> str | None:
+    """The Codex thread a terminal title names, for a session whose hooks
+    have not said: the one thread of that name started in the project.
+
+    None when no thread or more than one fits, so a session is never shown
+    another's conversation.
+    """
+    from backend.terminal.attention import title_names_thread
+
+    found: list[str] = []
+    for thread, name in _codex_thread_names().items():
+        if not title_names_thread(title, name):
+            continue
+        rollout = find_codex_rollout(thread)
+        if rollout is None:
+            continue
+        cwd = _rollout_cwd(rollout)
+        try:
+            same = cwd is not None and Path(cwd).resolve() == project_path.resolve()
+        except OSError:
+            same = False
+        if same:
+            found.append(thread)
+    return found[0] if len(found) == 1 else None
+
+
+def session_transcript(session, others: list | None = None) -> tuple[Path, str] | None:
+    """Where a session's agent keeps its transcript, and which format it is in.
+
+    `others` are the live sessions: a thread one of them is known to run is
+    not guessed for this one from its title.
+    """
     if session.transcript_path:
         return Path(session.transcript_path), "claude-code"
+    if not session.codex_thread_id:
+        title = session.agent_title
+        thread = codex_thread_shown(title, session.project_path) if title else None
+        if thread and not any(o.codex_thread_id == thread for o in others or []):
+            session.codex_thread_id = thread
     if session.codex_thread_id:
         rollout = find_codex_rollout(session.codex_thread_id)
         if rollout is not None:

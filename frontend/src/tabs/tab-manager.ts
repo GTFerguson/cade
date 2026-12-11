@@ -2,7 +2,7 @@
  * Tab state management with localStorage persistence.
  */
 
-import { tabDisplayName } from "./session-title";
+import { isFrozenAgentTitle, sessionTitleFromTerminal, tabDisplayName } from "./session-title";
 import { wrapIndex } from "@core/nav";
 import { toWebSocketUrl } from "@core/platform/url-utils";
 import { WebSocketClient } from "../platform/websocket";
@@ -26,7 +26,11 @@ export function migrateAppState(raw: unknown): AppState | null {
   if (state.version !== 1 && state.version !== STATE_VERSION) return null;
   return {
     version: STATE_VERSION,
-    tabs: state.tabs,
+    tabs: state.tabs.map((tab) => {
+      if (!isFrozenAgentTitle(tab)) return tab;
+      const { customName: _typed, ...rest } = tab;
+      return { ...rest, name: getProjectName(tab.projectPath) };
+    }),
     activeTabId: typeof state.activeTabId === "string" ? state.activeTabId : "",
     collapsedGroups: Array.isArray(state.collapsedGroups)
       ? state.collapsedGroups.filter((g): g is string => typeof g === "string")
@@ -232,19 +236,25 @@ export class TabManager {
     projectPath: string,
     label?: string | null,
     group?: string | null,
+    named: { labelCustom?: boolean | undefined; title?: string | null | undefined } = {},
   ): TabState {
     const existing = this.tabs.get(sessionId);
     if (existing) return existing;
 
-    const name = label && label.trim() ? label.trim() : getProjectName(projectPath);
+    // Only a name the user typed is the tab's own. Any other label is the
+    // agent's title as some device last read it: taken as a typed name it
+    // would stop the tab following the agent for good, so it is shown only
+    // until this tab's terminal reports the title itself.
+    const typed = named.labelCustom === true && label?.trim() ? label.trim() : null;
+    const agentTitle = typed ? null : sessionTitleFromTerminal(named.title ?? label ?? "");
     const tabState = this.createTabState({
       id: sessionId,
       projectPath,
-      name,
-      // A label that differs from the folder name was chosen by someone.
-      ...(name !== getProjectName(projectPath) && { customName: true }),
+      name: typed ?? getProjectName(projectPath),
+      ...(typed && { customName: true }),
       ...(group && { group }),
     });
+    if (agentTitle && agentTitle !== tabState.name) tabState.agentTitle = agentTitle;
 
     this.tabs.set(sessionId, tabState);
     this.reorder(arrangeByGroup(this.getTabs()));
@@ -635,12 +645,23 @@ export class TabManager {
 
   /**
    * Give a tab a name of the user's choosing. Returns the tab when the name
-   * changed; a blank or unchanged name is ignored.
+   * changed. A blank name drops a typed one, so the tab follows its agent
+   * again; an unchanged name is ignored.
    */
   renameTab(id: string, name: string): TabState | null {
     const tab = this.tabs.get(id);
     const trimmed = name.trim();
-    if (!tab || !trimmed || trimmed === tabDisplayName(tab)) return null;
+    if (!tab) return null;
+    if (!trimmed) {
+      // Clearing a typed name hands the tab back to the agent's title.
+      if (!tab.customName) return null;
+      delete tab.customName;
+      tab.name = getProjectName(tab.projectPath);
+      this.saveState();
+      this.emit("tabs-changed", this.getTabs());
+      return tab;
+    }
+    if (trimmed === tabDisplayName(tab)) return null;
     tab.name = trimmed;
     tab.customName = true;
     this.saveState();

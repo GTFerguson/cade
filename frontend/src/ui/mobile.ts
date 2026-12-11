@@ -8,6 +8,7 @@
 
 import type { Component, FileChangesMessage, LiveSessionInfo } from "../types";
 import { queueApi } from "./mobile/queue-api";
+import { liveSessionName } from "../tabs/session-title";
 import { sessionsToAdopt } from "../tabs/tab-manager";
 import { openExternal } from "@core/platform/tauri-bridge";
 import { usesPhoneLayout } from "../platform/shell-kind";
@@ -447,8 +448,9 @@ export class MobileUI implements Component {
   }
 
   /**
-   * Every session on the backend as the queue deals it, named as its tab is
-   * when this device has one open.
+   * Every session on the backend as the queue deals it, named by the
+   * backend's reading of it: a tab here only knows the titles set while it
+   * was attached, and the phone's tabs are attached on and off.
    */
   private queueSessions(): QueueCardSession[] {
     const tabs = new Map(this.callbacks.getTabs().map((t) => [t.id, t]));
@@ -458,7 +460,7 @@ export class MobileUI implements Component {
         const tab = tabs.get(s.id);
         return {
           id: s.id,
-          name: tab?.name ?? s.label ?? s.projectPath.split("/").pop() ?? s.id,
+          name: liveSessionName(s, tab?.name),
           group: tab?.group ?? s.group ?? null,
           ...(tab?.groupColour && { groupColour: tab.groupColour }),
           attention: s.attention ?? null,

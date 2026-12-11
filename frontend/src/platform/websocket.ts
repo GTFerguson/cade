@@ -154,6 +154,8 @@ export interface ProjectHandshake {
   sessionId?: string;
   /** Tab name, shown to other devices listing this backend's sessions. */
   label?: string;
+  /** Whether the label is a name the user typed rather than the agent's title. */
+  labelCustom?: boolean;
   /** The workspace the tab was last in; null once it has been taken out of one. */
   group?: string | null;
   /** Adapter id of the agent the tab runs. */
@@ -362,7 +364,10 @@ export class WebSocketClient extends BaseWSClient {
     const message: SetProjectMessage = { type: MessageType.SET_PROJECT, path: project.path };
     if (WebSocketClient.pageComesFromBackend()) message.reloadOnUpgrade = true;
     if (project.sessionId !== undefined) message.sessionId = project.sessionId;
-    if (project.label !== undefined) message.label = project.label;
+    if (project.label !== undefined) {
+      message.label = project.label;
+      message.labelCustom = project.labelCustom === true;
+    }
     if (project.group != null) message.group = project.group;
     if (project.agent !== undefined) message.agent = project.agent;
     if (project.startAgent) message.startAgent = true;
@@ -905,12 +910,16 @@ export class WebSocketClient extends BaseWSClient {
 
   /** Ask the TUI in a terminal to redraw (SIGWINCH nudge on the server). */
   /**
-   * Tell the backend the tab's new name, used in session listings and push
-   * notifications. Remembered so a reconnect re-sends it with set-project.
+   * Tell the backend the tab's name, and whether the user typed it or it is
+   * the agent's title: a typed name is what the session is called on every
+   * device. Remembered so a reconnect re-sends it with set-project.
    */
-  sendSetLabel(label: string): void {
-    if (this.project) this.project.label = label;
-    this.send({ type: MessageType.SET_LABEL, label } as unknown as ClientMessage);
+  sendSetLabel(label: string, custom: boolean): void {
+    if (this.project) {
+      this.project.label = label;
+      this.project.labelCustom = custom;
+    }
+    this.send({ type: MessageType.SET_LABEL, label, labelCustom: custom } as unknown as ClientMessage);
   }
 
   /**

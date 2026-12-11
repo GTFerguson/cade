@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { sessionTitleFromTerminal, tabDisplayName } from "./session-title";
+import { isFrozenAgentTitle, liveSessionName, sessionTitleFromTerminal, tabDisplayName } from "./session-title";
 import { TabManager } from "./tab-manager";
 
 describe("sessionTitleFromTerminal", () => {
@@ -119,5 +119,47 @@ describe("TabManager.setAgentTitle", () => {
     manager.renameTab(manager.createTab("/x/other").id, "force a save");
     const saved = JSON.parse(localStorage.getItem(Object.keys(localStorage)[0]!)!).tabs;
     expect(saved.find((t: { id: string }) => t.id === tab.id).name).toBe("cade");
+  });
+});
+
+describe("liveSessionName", () => {
+  const base = { id: "s1", projectPath: "/p/airplai", label: null as string | null };
+
+  it("is the name the user typed, whatever the agent calls it", () => {
+    expect(liveSessionName({ ...base, label: "mine", labelCustom: true, title: "Review shots" })).toBe("mine");
+  });
+
+  it("is the backend's reading of the title over a label a device reported", () => {
+    expect(
+      liveSessionName({ ...base, label: "Action Required | Old thread | airplai", labelCustom: false, title: "New thread | airplai" }),
+    ).toBe("New thread | airplai");
+  });
+
+  it("never shows the approval marker, wherever the name came from", () => {
+    expect(liveSessionName({ ...base, label: "Action Required | Review shots | airplai", labelCustom: false })).toBe(
+      "Review shots | airplai",
+    );
+    expect(liveSessionName({ ...base, label: null, title: "[ ! ] Action Required | Review shots" })).toBe("Review shots");
+    expect(liveSessionName({ ...base, label: "Action Required | Review shots" }, "Action Required | Review shots")).toBe(
+      "Review shots",
+    );
+  });
+
+  it("falls back to the project folder", () => {
+    expect(liveSessionName({ ...base, labelCustom: false, title: null })).toBe("airplai");
+  });
+});
+
+describe("isFrozenAgentTitle", () => {
+  const tab = (name: string, customName = true) => ({ name, customName, projectPath: "/p/airplai" });
+
+  it("spots a Codex title that was saved as a typed name", () => {
+    expect(isFrozenAgentTitle(tab("Action Required | Review shots | airplai"))).toBe(true);
+    expect(isFrozenAgentTitle(tab("Review shots | airplai"))).toBe(true);
+  });
+
+  it("leaves typed names and unnamed tabs alone", () => {
+    expect(isFrozenAgentTitle(tab("release prep"))).toBe(false);
+    expect(isFrozenAgentTitle(tab("Review shots | airplai", false))).toBe(false);
   });
 });

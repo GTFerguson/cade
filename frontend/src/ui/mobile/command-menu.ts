@@ -11,6 +11,7 @@
 
 import { MenuNav, escapeHtml } from "@core/ui/menu-nav";
 import type { LiveSessionInfo } from "../../types";
+import { liveSessionName } from "../../tabs/session-title";
 import { pullRequestWords, type AnyPullRequest, type Tone } from "../../tabs/work-words";
 import type { MobileScreen } from "./screen-manager";
 import { setupSwipeBack } from "./swipe-back";
@@ -284,7 +285,7 @@ export class CommandMenu implements MobileScreen {
   }
 
   private addLiveSessionOption(container: HTMLElement, session: LiveSessionInfo): void {
-    const name = session.label ?? session.projectPath.split("/").pop() ?? session.id;
+    const name = liveSessionName(session);
     const el = document.createElement("div");
     el.className = "option";
     const indicator = ["tab-indicator", "remote"];

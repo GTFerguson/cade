@@ -10,6 +10,7 @@ from backend.terminal.sessions import PTYSession
 from backend.terminal.transcript import (
     MAX_MESSAGE_TEXT,
     MAX_OUTPUT_LINES,
+    codex_thread_name,
     find_codex_rollout,
     page,
     parse_claude,
@@ -234,6 +235,47 @@ class TestRead:
         assert session_transcript(s) is None
         s.transcript_path = str(tmp_path / "t.jsonl")
         assert session_transcript(s) == (tmp_path / "t.jsonl", "claude-code")
+
+
+class TestCodexThreadFromTitle:
+    """A Codex session whose hooks never reached it still shows its
+    conversation: the thread named in its terminal title."""
+
+    def home(self, tmp_path: Path, monkeypatch, threads: list[tuple[str, str, str]]) -> None:
+        monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex"))
+        day = tmp_path / "codex" / "sessions" / "2026" / "12" / "10"
+        day.mkdir(parents=True)
+        index = []
+        for thread, name, cwd in threads:
+            meta = {"type": "session_meta", "payload": {"id": thread, "cwd": cwd}}
+            (day / f"rollout-2026-12-10T10-00-00-{thread}.jsonl").write_text(json.dumps(meta) + "\n")
+            index.append(json.dumps({"id": thread, "thread_name": "first name"}))
+            index.append(json.dumps({"id": thread, "thread_name": name}))
+        (tmp_path / "codex" / "session_index.jsonl").write_text("\n".join(index) + "\nnot json\n")
+
+    def test_the_one_thread_of_that_name_in_the_project(self, tmp_path: Path, monkeypatch):
+        self.home(tmp_path, monkeypatch, [("t-1", "Review box score", str(tmp_path)), ("t-2", "Other", str(tmp_path))])
+        assert codex_thread_name("t-1") == "Review box score"
+        s = PTYSession(id="s", project_path=tmp_path, agent_title="Review box score | proj")
+        where = session_transcript(s, [s])
+        assert where is not None and where[1] == "codex" and where[0].name.endswith("t-1.jsonl")
+        assert s.codex_thread_id == "t-1"
+
+    def test_two_threads_of_that_name_are_not_guessed_between(self, tmp_path: Path, monkeypatch):
+        self.home(tmp_path, monkeypatch, [("t-1", "Review", str(tmp_path)), ("t-2", "Review", str(tmp_path))])
+        s = PTYSession(id="s", project_path=tmp_path, agent_title="Review | proj")
+        assert session_transcript(s, [s]) is None
+
+    def test_a_thread_from_another_project_is_not_taken(self, tmp_path: Path, monkeypatch):
+        self.home(tmp_path, monkeypatch, [("t-1", "Review", str(tmp_path / "elsewhere"))])
+        s = PTYSession(id="s", project_path=tmp_path, agent_title="Review | proj")
+        assert session_transcript(s, [s]) is None
+
+    def test_a_thread_another_session_runs_is_not_taken(self, tmp_path: Path, monkeypatch):
+        self.home(tmp_path, monkeypatch, [("t-1", "Review", str(tmp_path))])
+        s = PTYSession(id="s", project_path=tmp_path, agent_title="Review | proj")
+        other = PTYSession(id="o", project_path=tmp_path, codex_thread_id="t-1")
+        assert session_transcript(s, [s, other]) is None
 
 
 class TestMessagesEndpoint:

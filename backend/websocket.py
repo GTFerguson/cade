@@ -205,6 +205,9 @@ class ConnectionHandler:
         self._subscribers: dict[str, OutputSubscriber] = {}
         # Display name the tab gave its session, for session listings.
         self._session_label: str | None = None
+        # Whether the label is a name the user typed (True), the agent's
+        # title as this client read it (False), or unsaid by an older client.
+        self._session_label_custom: bool | None = None
         # Tab group the client asked for; only a new session takes it.
         self._requested_group: str | None = None
         # CLI agent the tab asked for, and the descriptor this connection's
@@ -393,6 +396,7 @@ class ConnectionHandler:
                         label = data.get("label")
                         if isinstance(label, str) and label.strip():
                             self._session_label = label.strip()
+                            self._session_label_custom = data.get("labelCustom")
                         self._requested_group = clean_group_name(data.get("group"))
                         self._requested_agent = clean_agent_id(data.get("agent"))
                         self._start_agent_requested = data.get("startAgent") is True
@@ -564,8 +568,7 @@ class ConnectionHandler:
             if self._is_new_session and self._cli_agent is not self._config.cli_agent:
                 self._session.agent = self._cli_agent.adapter_id
             self._session.connected_clients.add(self._ws)
-            if self._session_label:
-                self._session.label = self._session_label
+            self._apply_label()
             self._assign_initial_group()
             # On resume, restore the session's original working directory if the
             # incoming path differs (e.g. tab localStorage drifted to wrong project).
@@ -1378,8 +1381,28 @@ class ConnectionHandler:
         label = data.get("label")
         cleaned = label.strip() if isinstance(label, str) else ""
         self._session_label = cleaned or None
-        if self._session is not None:
-            self._session.label = self._session_label
+        self._session_label_custom = data.get("labelCustom")
+        if self._session is not None and not cleaned:
+            self._session.label = None
+            self._session.label_custom = False
+        self._apply_label()
+
+    def _apply_label(self) -> None:
+        """Give the session the name this client reports for its tab.
+
+        A name the user typed replaces whatever the session had. An agent's
+        title read by a client never replaces a typed name: every device
+        with a tab on the session reports the title it last saw, and a phone
+        that has just attached has seen none.
+        """
+        session = self._session
+        if session is None or not self._session_label:
+            return
+        if self._session_label_custom is True:
+            session.label = self._session_label
+            session.label_custom = True
+        elif not session.label_custom:
+            session.label = self._session_label
 
     async def _handle_close_session(self) -> None:
         """The user closed this tab, so its shell and agent end with it.

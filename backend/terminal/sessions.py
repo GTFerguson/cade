@@ -253,6 +253,12 @@ class PTYSession:
     mcp_config_path: str | None = None
     # Display name the owning tab gave this session, for session listings.
     label: str | None = None
+    # Whether the label is a name the user typed. Otherwise it is only a
+    # client's reading of the agent's title, and `agent_title` is preferred.
+    label_custom: bool = False
+    # The session name the agent's terminal title carries, as the backend
+    # reads it from the PTY (see attention.py: session_title).
+    agent_title: str | None = None
     # Name of the tab group the session belongs to (see tab_groups.py).
     group: str | None = None
     # Adapter id of the CLI agent the tab asked for (see session_agents.py).

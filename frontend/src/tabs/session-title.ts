@@ -7,6 +7,7 @@
  * project can be told apart by what each agent is doing.
  */
 
+import type { LiveSessionInfo } from "../types";
 import type { TabInfo } from "./types";
 
 const MAX_TITLE_LENGTH = 60;
@@ -49,4 +50,40 @@ export function sessionTitleFromTerminal(raw: string): string | null {
 export function tabDisplayName(tab: Pick<TabInfo, "name" | "customName" | "agentTitle">): string {
   if (tab.customName) return tab.name;
   return tab.agentTitle || tab.name;
+}
+
+const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? "";
+
+/**
+ * What a session on the backend is called, for a device listing it: the
+ * name the user typed if there is one, else the agent's title as the
+ * backend reads it from the terminal, else the project folder.
+ *
+ * `tabName` is this device's own name for it, used only with a backend too
+ * old to say whether a label was typed.
+ */
+export function liveSessionName(
+  session: Pick<LiveSessionInfo, "id" | "label" | "labelCustom" | "title" | "projectPath">,
+  tabName?: string,
+): string {
+  const label = session.label?.trim() || null;
+  if (session.labelCustom && label) return label;
+  const title = session.title ? sessionTitleFromTerminal(session.title) : null;
+  if (title) return title;
+  const reported = session.labelCustom === undefined ? (tabName ?? label) : label;
+  return (reported && sessionTitleFromTerminal(reported)) || reported || folderName(session.projectPath) || session.id;
+}
+
+/**
+ * Whether a tab's "typed" name is really an agent's title: tabs opened onto
+ * a running session used to take its label as a name the user chose, which
+ * stopped them following the agent for good. Codex's titles can be told
+ * from a typed name by the approval marker in front or the project folder
+ * after a separator.
+ */
+export function isFrozenAgentTitle(tab: Pick<TabInfo, "name" | "customName" | "projectPath">): boolean {
+  if (!tab.customName) return false;
+  const name = tab.name.trim();
+  const folder = folderName(tab.projectPath);
+  return WAITING_MARKER.test(name) || (folder !== "" && name.endsWith(` | ${folder}`));
 }

@@ -27,6 +27,10 @@ import time
 import urllib.request
 
 DEFAULT_PORT = 3001
+# How far up the process tree to look for a Codex server that ran the hook.
+ANCESTORS_CHECKED = 4
+# The subcommand a Codex server is started with: `codex app-server ...`.
+SHARED_SERVER_ARG = b"app-server"
 cade_dir = os.path.join(os.path.expanduser("~"), ".cade")
 
 
@@ -47,6 +51,23 @@ def read_setting(name, default):
         return default
 
 
+def run_by_shared_server():
+    """Whether a Codex app-server, not a terminal's own Codex, started this hook."""
+    pid = os.getppid()
+    for _ in range(ANCESTORS_CHECKED):
+        try:
+            with open("/proc/%d/cmdline" % pid, "rb") as f:
+                if SHARED_SERVER_ARG in f.read().split(b"\\0"):
+                    return True
+            with open("/proc/%d/stat" % pid) as f:
+                pid = int(f.read().rsplit(")", 1)[1].split()[1])
+        except Exception:
+            return False
+        if pid <= 1:
+            return False
+    return False
+
+
 def main():
     if len(sys.argv) > 1 and sys.argv[1] not in ("-", ""):
         raw = sys.argv[1]
@@ -59,8 +80,14 @@ def main():
         return
 
     event = data.get("hook_event_name") or data.get("type") or ""
+    session_id = os.environ.get("CADE_SESSION_ID") or None
+    # Codex can run every thread on the machine in one background server,
+    # which then runs this hook with the environment of whichever session
+    # started it. The backend finds the session from the thread instead.
+    if data.get("thread-id") and run_by_shared_server():
+        session_id = None
     payload = {
-        "session_id": os.environ.get("CADE_SESSION_ID") or None,
+        "session_id": session_id,
         "cwd": data.get("cwd") or os.getcwd(),
         "event": event,
         "notification_type": data.get("notification_type"),

@@ -830,12 +830,15 @@ def create_app(config: Config | None = None) -> FastAPI:
         tells its attached clients, and pushes to subscribed phones when
         the agent needs someone.
         """
+        import asyncio
+
         from backend.terminal.attention import (
             AttentionEvent,
             announce_attention,
             attention_from_event,
             attention_kind,
             attention_text,
+            bind_codex_thread,
             is_late_reminder,
             next_attention,
             push_attention,
@@ -855,15 +858,25 @@ def create_app(config: Config | None = None) -> FastAPI:
         relevant = attention_from_event(event) is not False
         if not relevant and not (body.transcript_path or body.thread_id):
             return JSONResponse({"status": "ignored"})
-        session = resolve_session(get_registry().sessions(), body.session_id, body.cwd)
+        sessions = get_registry().sessions()
+        thread_name = None
+        if body.thread_id:
+            from backend.terminal.transcript import codex_thread_name
+
+            thread_name = await asyncio.to_thread(codex_thread_name, body.thread_id)
+        session = resolve_session(sessions, body.session_id, body.cwd, body.thread_id, thread_name)
         if session is None:
+            logger.info(
+                "Attention hook %s matched no session (cwd %s, thread %s)",
+                body.event, body.cwd, body.thread_id,
+            )
             return JSONResponse({"status": "no-session"}, status_code=404)
         # Any hook can say where the transcript is, whether or not it changes
         # the session's state.
         if body.transcript_path:
             session.transcript_path = body.transcript_path
         if body.thread_id:
-            session.codex_thread_id = body.thread_id
+            bind_codex_thread(sessions, session, body.thread_id)
         if not relevant:
             return JSONResponse({"status": "ignored"})
         if is_late_reminder(session, event):
@@ -987,7 +1000,7 @@ def create_app(config: Config | None = None) -> FastAPI:
         session = get_registry().get(session_id)
         if session is None:
             return JSONResponse({"error": "No such session"}, status_code=404)
-        where = session_transcript(session)
+        where = await asyncio.to_thread(session_transcript, session, get_registry().sessions())
         # Reading a long transcript is file work; keep it off the event loop.
         messages = await asyncio.to_thread(read_messages, *where) if where else []
         start, chunk = page(
