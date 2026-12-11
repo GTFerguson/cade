@@ -8,6 +8,7 @@
 
 import type { Component, FileChangesMessage, LiveSessionInfo } from "../types";
 import { queueApi } from "./mobile/queue-api";
+import { sessionToEnter } from "./mobile/landing";
 import { liveSessionName } from "../tabs/session-title";
 import { openExternal } from "@core/platform/tauri-bridge";
 import { usesPhoneLayout } from "../platform/shell-kind";
@@ -244,7 +245,26 @@ export class MobileUI implements Component {
     this.screenManager.popToRoot();
     this.activeViewer = null;
     this.activeMenu = null;
+    this.activeQueue = null;
     this.callbacks.onSwitchTab(target.id);
+    // Entering a session shows its conversation; its terminal is behind
+    // [terminal] for what the conversation does not cover.
+    if (this.hasConversation(target.id)) this.openSession(target.id);
+  }
+
+  /**
+   * Whether a session can be shown as its conversation: the backend lists
+   * it as running. Until the list has come, or for a session it does not
+   * know, only the tab's terminal can be shown.
+   */
+  private hasConversation(id: string): boolean {
+    return sessionToEnter(id, this.liveSessions) !== null;
+  }
+
+  /** The active tab's session, when it can be shown as its conversation. */
+  private activeConversation(): string | null {
+    const active = this.callbacks.getTabs().find((t) => t.isActive);
+    return active ? sessionToEnter(active.id, this.liveSessions) : null;
   }
 
   /** Sockets whose events this layer already handles. */
@@ -598,7 +618,9 @@ export class MobileUI implements Component {
     this.activeMenu = null;
     this.activeQueue = null;
     if (showing) {
-      this.focusTerminal();
+      const active = this.activeConversation();
+      if (active) this.openSession(active);
+      else this.focusTerminal();
       return;
     }
     this.openQueue();
@@ -610,6 +632,13 @@ export class MobileUI implements Component {
       ...this.cardCallbacks(() => queue),
       onGoTo: (id) => this.openSession(id),
       onBack: () => {
+        // Leaving the queue enters the session the phone is on, as its
+        // conversation, with the queue still behind it.
+        const active = this.activeConversation();
+        if (active) {
+          this.openSession(active);
+          return;
+        }
         this.screenManager.pop();
         this.activeQueue = null;
       },
@@ -621,8 +650,10 @@ export class MobileUI implements Component {
   /**
    * One session as its conversation, drawn from the agent's transcript
    * rather than its terminal, which redraws too much to follow on a phone.
-   * It sits over the queue; [queue] goes back to it, and [terminal] opens
-   * the raw terminal for what the conversation does not cover.
+   * This is how the phone enters a session from anywhere: the queue, the
+   * strip's arrows, the menu. [queue] goes back to the queue, and
+   * [terminal] opens the raw terminal for what the conversation does not
+   * cover.
    */
   private openSession(id: string): void {
     const parent = this.activeQueue;
@@ -634,6 +665,12 @@ export class MobileUI implements Component {
         onBack: () => {
           this.screenManager.pop();
           this.activeQueue = parent;
+          // Opened from the strip or the menu there is no queue behind it;
+          // back still leads to the queue, the phone's home, not a terminal.
+          if (this.screenManager.current() === null) {
+            this.activeQueue = null;
+            this.openQueue();
+          }
           this.fitToolbar();
         },
       },

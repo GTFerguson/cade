@@ -39,3 +39,12 @@ export function phoneLanding<S extends LandingSession>(
 
   return { kind: "attach", session: drawQueue(alive)[0]?.session ?? alive[0]! };
 }
+
+/**
+ * The session to show as a conversation when the phone enters `id`, or null
+ * when only its terminal can be shown: the conversation is read from a
+ * session the backend lists as running.
+ */
+export function sessionToEnter(id: string, live: { id: string; alive: boolean }[]): string | null {
+  return live.some((s) => s.id === id && s.alive) ? id : null;
+}

@@ -29,7 +29,7 @@ The phone opens the same CADE as the desktop, in a browser, over [Tailscale](htt
 
 ## Attaching to a session
 
-Your tabs live in the browser, but sessions live on the backend. The phone does not ask which one to open: it reopens the tabs it had last time that are still running, or, with none, attaches the session the queue would show first (else the most recently active one), and opens the queue on top. The start screen, with its **[ATTACH name · agent]** entries, appears only when nothing is running. Every running session is in the **[cmd]** menu under its workspace, whether or not the phone has opened it before; tapping one opens its conversation.
+Your tabs live in the browser, but sessions live on the backend. The phone does not ask which one to open: it reopens the tabs it had last time that are still running, or, with none, attaches the session the queue would show first (else the most recently active one), and opens the queue on top. The start screen, with its **[ATTACH name · agent]** entries, appears only when nothing is running. Every running session is in the **[cmd]** menu under its workspace, whether or not the phone has opened it before; tapping one opens its conversation. Entering a session always shows its conversation: from the queue's **[open]**, the arrows on the top strip, the menu, or by going back from the queue. The raw terminal is behind **[terminal]**.
 
 Several devices can be attached at once. Everyone sees the same output. The device that last typed owns the terminal's size; the others shrink their text so the whole line fits.
 

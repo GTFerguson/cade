@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { phoneLanding, type LandingSession } from "./landing";
+import { sessionToEnter, phoneLanding, type LandingSession } from "./landing";
 
 const session = (id: string, extra: Partial<LandingSession> = {}): LandingSession => ({
   id,
@@ -37,5 +37,19 @@ describe("phoneLanding", () => {
       kind: "attach",
       session: session("recent"),
     });
+  });
+});
+
+describe("entering a session", () => {
+  const live = [{ id: "a", alive: true }, { id: "b", alive: false }];
+
+  it("shows the conversation of a session the backend is running", () => {
+    expect(sessionToEnter("a", live)).toBe("a");
+  });
+
+  it("leaves an ended or unlisted session to its terminal", () => {
+    expect(sessionToEnter("b", live)).toBeNull();
+    expect(sessionToEnter("c", live)).toBeNull();
+    expect(sessionToEnter("a", [])).toBeNull();
   });
 });
