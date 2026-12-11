@@ -9,7 +9,6 @@
 import type { Component, FileChangesMessage, LiveSessionInfo } from "../types";
 import { queueApi } from "./mobile/queue-api";
 import { liveSessionName } from "../tabs/session-title";
-import { sessionsToAdopt } from "../tabs/tab-manager";
 import { openExternal } from "@core/platform/tauri-bridge";
 import { usesPhoneLayout } from "../platform/shell-kind";
 import type { WebSocketClient } from "../platform/websocket";
@@ -390,15 +389,8 @@ export class MobileUI implements Component {
         this.callbacks.onSwitchTab(id);
         this.focusTerminal();
       },
-      getLiveSessions: () =>
-        sessionsToAdopt(this.liveSessions, this.callbacks.getOpenTabIds()),
-      onAdoptSession: (session) => {
-        this.screenManager.popToRoot();
-        this.activeViewer = null;
-        this.activeMenu = null;
-        this.callbacks.onAdoptSession(session);
-        this.focusTerminal();
-      },
+      getLiveSessions: () => this.liveSessions,
+      onOpenSession: (id) => this.openSession(id),
       onQueue: () => this.openQueue(),
       getQueueSummary: () => queueSummary(drawQueue(this.queueSessions()).map((c) => c.kind)),
       onFiles: () => this.openFileExplorer(),

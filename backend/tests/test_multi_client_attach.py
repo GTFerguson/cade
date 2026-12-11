@@ -248,6 +248,25 @@ class TestSizePolicyOnTheWire:
         assert desktop_sizes[-1]["controller"] == phone._connection_id
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("report", ["\x1b[I", "\x1b[O", "\x1b[12;40R", "\x1b[I\x1b[O"])
+    async def test_what_the_terminal_sends_by_itself_leaves_the_size_alone(self, temp_dir: Path, report: str):
+        # Both agents ask for focus events, so a tap on the phone's terminal
+        # sends one; it used to resize the agent to the phone's width.
+        session = PTYSession(id="s", project_path=temp_dir)
+        terminal = session.add_terminal(SessionKey.CLAUDE, make_pty())
+        desktop = attach_handler(session, temp_dir)
+        phone = attach_handler(session, temp_dir)
+        await desktop._handle_input({"type": MessageType.INPUT, "data": "x"})
+        await desktop._handle_resize({"type": MessageType.RESIZE, "cols": 200, "rows": 50})
+        await phone._handle_resize({"type": MessageType.RESIZE, "cols": 40, "rows": 20})
+
+        await phone._handle_input({"type": MessageType.INPUT, "data": report})
+
+        assert terminal.controller == desktop._connection_id
+        assert terminal.size.cols == 200
+        terminal.pty.write.assert_awaited_with(report)
+
+    @pytest.mark.asyncio
     async def test_an_answer_from_the_queue_leaves_the_size_alone(self, temp_dir: Path):
         session = PTYSession(id="s", project_path=temp_dir)
         terminal = session.add_terminal(SessionKey.CLAUDE, make_pty())

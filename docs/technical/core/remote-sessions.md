@@ -60,13 +60,13 @@ The PTY has one size. The client that last typed into a terminal is its controll
 
 This was chosen over tmux's smallest-client rule, which would shrink a desktop every time a phone glanced in. The cost is that typing on the phone narrows the desktop until the desktop types again; the session strip and `pty-size.controller` make the handover visible.
 
-Input sent with `keepSize` (the queue's answer buttons) is written without claiming control, so answering a prompt from the phone does not narrow the desktop.
+Input sent with `keepSize` (the queue's answer buttons) is written without claiming control, so answering a prompt from the phone does not narrow the desktop. Nor does input the terminal emulator sends by itself (`is_user_typing`): both agents ask for focus events, so until 11 December 2026 a tap on a phone's terminal sent one, took control, and redrew the agent at the phone's width on every device.
 
 The phone's on-screen keyboard never resizes the PTY either: the input bar reports keyboard open/close before the pane shrinks, and `Terminal.lockRows` freezes the row count while it is up. The pane scrolls to the prompt line instead.
 
 ## Session directory
 
-`GET /api/sessions` and the `list-sessions` message describe every live session (`backend/terminal/session_listing.py`): id, label, project, agent adapter, attached client count, attention, and per-terminal size, controller and last `seq`. `TabManager.adoptSession` opens a tab whose id *is* the session id, so connecting attaches to the existing PTY instead of spawning one. How a session is named across devices is in [[#What a session is called]]. The start splash polls `GET /api/sessions` while it is up and offers each live session as an ATTACH entry (a browser with no saved tabs has no other way in); the mobile menu lists the same sessions under "on server".
+`GET /api/sessions` and the `list-sessions` message describe every live session (`backend/terminal/session_listing.py`): id, label, project, agent adapter, attached client count, attention, and per-terminal size, controller and last `seq`. `TabManager.adoptSession` opens a tab whose id *is* the session id, so connecting attaches to the existing PTY instead of spawning one. How a session is named across devices is in [[#What a session is called]]. The start splash polls `GET /api/sessions` while it is up and offers each live session as an ATTACH entry (a browser with no saved tabs has no other way in); the phone's menu lists every live session under its workspace, with or without a tab on the phone (`menuSessions` in `ui/mobile/command-menu.ts`), and opens one as its conversation.
 
 The registry is not persisted to disk: PTYs do not survive the backend process ending, so a file would only list sessions that no longer exist. An in-place upgrade is different: the process execs the new build and carries the registry across in a handoff manifest, so sessions survive it (see [[../../architecture/components#In-place Upgrade]]).
 

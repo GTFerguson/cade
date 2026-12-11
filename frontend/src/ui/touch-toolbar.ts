@@ -131,7 +131,24 @@ export class TouchToolbar implements Component {
       this.submitComposer();
     });
 
+    // The terminal keys stay shut until asked for: each one goes straight to
+    // the agent (esc stops its turn), and the strip sat under the thumb,
+    // where a stray tap on the way to the composer pressed one.
+    const keysToggle = document.createElement("button");
+    keysToggle.className = "touch-toolbar-btn key-toggle";
+    keysToggle.textContent = "[keys]";
+    keysToggle.setAttribute("aria-label", "terminal keys");
+    keysToggle.setAttribute("aria-expanded", "false");
+    // mousedown is swallowed so the composer keeps its focus and keyboard.
+    keysToggle.addEventListener("mousedown", (e) => e.preventDefault());
+    keysToggle.addEventListener("click", (e) => {
+      e.preventDefault();
+      const open = this.toolbar.classList.toggle("keys-open");
+      keysToggle.setAttribute("aria-expanded", String(open));
+    });
+
     composerRow.appendChild(cmd);
+    composerRow.appendChild(keysToggle);
     composerRow.appendChild(input);
     composerRow.appendChild(send);
 

@@ -29,7 +29,7 @@ The phone opens the same CADE as the desktop, in a browser, over [Tailscale](htt
 
 ## Attaching to a session
 
-Your tabs live in the browser, but sessions live on the backend. The phone does not ask which one to open: it reopens the tabs it had last time that are still running, or, with none, attaches the session the queue would show first (else the most recently active one), and opens the queue on top. The start screen, with its **[ATTACH name · agent]** entries, appears only when nothing is running. Every running session is under **on server** in the **[cmd]** menu.
+Your tabs live in the browser, but sessions live on the backend. The phone does not ask which one to open: it reopens the tabs it had last time that are still running, or, with none, attaches the session the queue would show first (else the most recently active one), and opens the queue on top. The start screen, with its **[ATTACH name · agent]** entries, appears only when nothing is running. Every running session is in the **[cmd]** menu under its workspace, whether or not the phone has opened it before; tapping one opens its conversation.
 
 Several devices can be attached at once. Everyone sees the same output. The device that last typed owns the terminal's size; the others shrink their text so the whole line fits.
 
@@ -37,7 +37,7 @@ Several devices can be attached at once. Everyone sees the same output. The devi
 
 **Composer.** Type in the field above the key strip and press Enter or **send**. The text is pasted into the terminal as one block and submitted, so multi-line prompts work. ↑ and ↓ in an empty composer recall earlier prompts.
 
-**Tapping the terminal** opens the composer; the keyboard never types straight into the terminal on a phone. Typed there, text went into the agent's own input line behind the keyboard, and Android keyboards repeated whole words into it. Use the key strip below for single keys.
+**Tapping the terminal** opens the composer; the keyboard never types straight into the terminal on a phone. Typed there, text went into the agent's own input line behind the keyboard, and Android keyboards repeated whole words into it. For single keys, tap **[keys]** beside **[cmd]** to open the key strip; it stays shut otherwise so a stray tap cannot press one.
 
 **Key strip** (scrolls sideways):
 

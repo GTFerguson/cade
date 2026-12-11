@@ -184,8 +184,21 @@
 /* Screens that answer with their own rows hide what they cannot use (see
    TouchToolbar.setParts). */
 .touch-toolbar.no-keys .touch-keys,
+.touch-toolbar:not(.keys-open) .touch-keys,
+.touch-toolbar.no-keys .key-toggle,
 .touch-toolbar.no-composer .touch-composer {
   display: none;
+}
+
+.touch-composer .touch-toolbar-btn.key-toggle {
+  flex: 0 0 auto;
+  padding: 0 6px;
+  height: 36px;
+  color: var(--text-secondary);
+}
+
+.touch-toolbar.keys-open .touch-composer .touch-toolbar-btn.key-toggle {
+  color: var(--text-primary);
 }
 
 .touch-keys {

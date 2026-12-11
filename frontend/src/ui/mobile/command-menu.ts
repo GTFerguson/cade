@@ -59,12 +59,74 @@ function metaHtml(parts: { text: string; tone?: Tone }[]): string {
     .join("");
 }
 
+/** One session in the menu's list. */
+export interface MenuSession {
+  id: string;
+  name: string;
+  group: string | null;
+  groupColour?: string;
+  attention: "input" | "idle" | "working" | null;
+  pr: AnyPullRequest | null;
+  /** The session the terminal behind the menu shows. */
+  isActive: boolean;
+  unread: boolean;
+  /** What the row says when the session wants nothing and has no pull request. */
+  fallback: string;
+  /** Whether the backend lists it; a tab's session it does not list can only be opened as its tab. */
+  live: boolean;
+}
+
+/**
+ * Every session there is, as one list: each session running on the backend,
+ * whether or not this device has a tab on it, under its workspace. A tab is
+ * only this browser's way of showing a session's terminal, and a phone opens
+ * a session as its conversation, which needs none, so sessions are not split
+ * by which of them happen to have one here. Workspaces come in the order
+ * this device's tabs are in, then the rest; a tab the backend does not list
+ * (the list has not come yet) keeps its row.
+ */
+export function menuSessions(tabs: OverflowTab[], live: LiveSessionInfo[]): MenuSession[] {
+  const tabById = new Map(tabs.map((t) => [t.id, t]));
+  const colours = new Map(tabs.filter((t) => t.group && t.groupColour).map((t) => [t.group!, t.groupColour!]));
+  const liveById = new Map(live.filter((s) => s.alive).map((s) => [s.id, s]));
+  const rows: MenuSession[] = [];
+  const row = (id: string): MenuSession => {
+    const tab = tabById.get(id);
+    const session = liveById.get(id);
+    const group = session?.group ?? tab?.group ?? null;
+    const colour = (group && colours.get(group)) || undefined;
+    return {
+      id,
+      name: session ? liveSessionName(session, tab?.name) : tab!.name,
+      group,
+      ...(colour && { groupColour: colour }),
+      attention: session?.attention ?? tab?.attention ?? null,
+      pr: tab?.pr ?? session?.pullRequest ?? null,
+      isActive: tab?.isActive ?? false,
+      unread: tab?.unread ?? false,
+      fallback: tab?.unread ? "new output" : (session?.agent ?? tab?.projectPath ?? ""),
+      live: session !== undefined,
+    };
+  };
+  for (const tab of tabs) rows.push(row(tab.id));
+  for (const session of liveById.values()) if (!tabById.has(session.id)) rows.push(row(session.id));
+  // Keep each workspace's sessions together, workspaces in first-seen order.
+  const order = new Map<string | null, number>();
+  for (const r of rows) if (!order.has(r.group)) order.set(r.group, order.size);
+  return rows
+    .map((r, i) => ({ r, i }))
+    .sort((a, b) => order.get(a.r.group)! - order.get(b.r.group)! || a.i - b.i)
+    .map(({ r }) => r);
+}
+
 export interface CommandMenuCallbacks {
   getTabs: () => OverflowTab[];
+  /** Show a tab's terminal: for a session the backend does not list. */
   onSwitchTab: (id: string) => void;
-  /** Sessions running on the backend that have no tab here yet. */
+  /** Every session running on the backend. */
   getLiveSessions: () => LiveSessionInfo[];
-  onAdoptSession: (session: LiveSessionInfo) => void;
+  /** Open a session's conversation; it needs no tab here. */
+  onOpenSession: (id: string) => void;
   /** Open the quick-draw queue; its size in words for the entry. */
   onQueue: () => void;
   getQueueSummary: () => string;
@@ -187,24 +249,15 @@ export class CommandMenu implements MobileScreen {
     this.addOption(list, "[queue]", this.callbacks.getQueueSummary(), () => this.callbacks.onQueue());
     // Under their workspaces, when there are any: this list is the phone's
     // way from one workspace to another, so it shows where each session is.
-    const tabs = this.callbacks.getTabs();
-    const inWorkspaces = tabs.some((t) => t.group);
+    const sessions = menuSessions(this.callbacks.getTabs(), this.callbacks.getLiveSessions());
+    const inWorkspaces = sessions.some((r) => r.group);
     let heading: string | null | undefined;
-    for (const tab of tabs) {
-      const group = tab.group ?? null;
-      if (inWorkspaces && group !== heading) {
-        heading = group;
-        this.addWorkspaceLabel(list, group, tab.groupColour);
+    for (const session of sessions) {
+      if (inWorkspaces && session.group !== heading) {
+        heading = session.group;
+        this.addWorkspaceLabel(list, session.group, session.groupColour);
       }
-      this.addTabOption(list, tab);
-    }
-    // Sessions already running on this backend (started elsewhere) that
-    // this device can attach to.
-    const live = this.callbacks.getLiveSessions();
-    // Without its own label this run would read as part of the last workspace.
-    if (inWorkspaces && live.length > 0) this.addWorkspaceLabel(list, "on server");
-    for (const session of live) {
-      this.addLiveSessionOption(list, session);
+      this.addSessionOption(list, session);
     }
     this.addOption(list, "[detach]", "leave it running, close this tab", () =>
       this.callbacks.onDetach(),
@@ -266,39 +319,24 @@ export class CommandMenu implements MobileScreen {
     this.actions.push(action);
   }
 
-  private addTabOption(container: HTMLElement, tab: OverflowTab): void {
+  private addSessionOption(container: HTMLElement, session: MenuSession): void {
     const el = document.createElement("div");
     el.className = "option";
+    el.dataset["session"] = session.id;
     const indicator = ["tab-indicator"];
-    if (tab.isActive) indicator.push("active");
-    if (tab.attention === "input") indicator.push("needs-input");
-    else if (tab.attention === "idle") indicator.push("idle");
-    else if (tab.unread) indicator.push("unread");
-    const meta = sessionMeta(tab.attention, tab.pr, tab.unread ? "new output" : tab.projectPath);
+    if (session.isActive) indicator.push("active");
+    if (session.attention === "input") indicator.push("needs-input");
+    else if (session.attention === "idle") indicator.push("idle");
+    else if (session.unread) indicator.push("unread");
+    const meta = sessionMeta(session.attention, session.pr, session.fallback);
     el.innerHTML =
       `<span class="${indicator.join(" ")}"></span>` +
-      `<span class="option-label">${escapeHtml(tab.name)}</span>` +
+      `<span class="option-label">${escapeHtml(session.name)}</span>` +
       `<span class="option-meta">${metaHtml(meta)}</span>`;
     container.appendChild(el);
     this.optionEls.push(el);
-    this.actions.push(() => this.callbacks.onSwitchTab(tab.id));
+    this.actions.push(() =>
+      session.live ? this.callbacks.onOpenSession(session.id) : this.callbacks.onSwitchTab(session.id),
+    );
   }
-
-  private addLiveSessionOption(container: HTMLElement, session: LiveSessionInfo): void {
-    const name = liveSessionName(session);
-    const el = document.createElement("div");
-    el.className = "option";
-    const indicator = ["tab-indicator", "remote"];
-    if (session.attention === "input") indicator.push("needs-input");
-    else if (session.attention === "idle") indicator.push("idle");
-    const meta = sessionMeta(session.attention, session.pullRequest, session.agent);
-    el.innerHTML =
-      `<span class="${indicator.join(" ")}"></span>` +
-      `<span class="option-label">${escapeHtml(name)}</span>` +
-      `<span class="option-meta">${metaHtml(meta)} · attach</span>`;
-    container.appendChild(el);
-    this.optionEls.push(el);
-    this.actions.push(() => this.callbacks.onAdoptSession(session));
-  }
-
 }

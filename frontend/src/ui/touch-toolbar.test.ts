@@ -49,4 +49,16 @@ describe("the composer", () => {
     toolbar.restoreComposer("try again");
     expect(onComposerChange).toHaveBeenLastCalledWith(true);
   });
+
+  it("keeps the terminal keys shut until [keys] is tapped", () => {
+    setup();
+    const bar = document.getElementById("touch-toolbar")!;
+    const toggle = bar.querySelector<HTMLButtonElement>(".key-toggle")!;
+    expect(bar.classList.contains("keys-open")).toBe(false);
+    toggle.click();
+    expect(bar.classList.contains("keys-open")).toBe(true);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    toggle.click();
+    expect(bar.classList.contains("keys-open")).toBe(false);
+  });
 });
