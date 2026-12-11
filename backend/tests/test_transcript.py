@@ -196,6 +196,25 @@ class TestCodexItems:
         assert tool["name"] == "linear · get_issue" and "Court" in tool["output"]
 
 
+class TestCodexQuestions:
+    def test_a_question_codex_asks_carries_its_options(self):
+        # As Codex 0.175 wrote it for request_user_input_async, 11 December 2026.
+        asked = item({
+            "type": "AgentMessage",
+            "content": [{"type": "Text", "text": "Which colour?\n- Red\n- Green"}],
+            "phase": "final_answer",
+            "delivery": "async",
+            "questions": [{"title": "Which colour?", "options": ["Red", "Green"]}, {"title": "Why?"}],
+        })
+        plain = item({"type": "AgentMessage", "content": [{"type": "Text", "text": "done"}], "phase": "final_answer"})
+        messages = parse_codex(jl(asked, plain))
+        assert messages[0].to_dict()["questions"] == [
+            {"title": "Which colour?", "options": ["Red", "Green"]},
+            {"title": "Why?", "options": []},
+        ]
+        assert "questions" not in messages[1].to_dict()
+
+
 class TestPage:
     msgs = list(range(50))
 

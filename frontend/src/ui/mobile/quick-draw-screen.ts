@@ -79,6 +79,8 @@ export interface QuickDrawCallbacks {
    * could not be sent.
    */
   requestMessages?: (id: string, before?: number) => boolean;
+  /** Send `text` to the session's agent as a prompt: an answer picked for a question it asked. */
+  onReply?: (id: string, text: string) => void;
 }
 
 /** Why the sessions on show may be out of date. */
@@ -103,6 +105,27 @@ export interface HistoryMessage {
   tool?: ToolDetail;
   /** Codex's "commentary" marks a note made while it works, not an answer. */
   phase?: string;
+  /** Questions Codex asked in this message; the user's next prompt answers them. */
+  questions?: { title: string; options: string[] }[];
+}
+
+/** What a terminal draws under a dialog that takes keys rather than text. */
+const DIALOG_FOOTER = /esc to cancel|enter to confirm/i;
+
+/**
+ * The questions a card's conversation ends on, when they are the ones being
+ * waited on: Codex's question tool prints them into the conversation and
+ * shows no dialog, so the answer is a prompt, typed or picked. Null while
+ * the screen shows a dialog, whose keys typed text would press.
+ */
+export function openQuestions(
+  messages: HistoryMessage[],
+  screen: string[] | null,
+): { title: string; options: string[] }[] | null {
+  const asked = messages[messages.length - 1]?.questions;
+  if (!asked || asked.length === 0) return null;
+  if (screen?.some((line) => DIALOG_FOOTER.test(line))) return null;
+  return asked;
 }
 
 /** Agents by their adapter id, as a person would name them. */
@@ -404,7 +427,9 @@ export class QuickDrawScreen implements MobileScreen {
     // Only a finished turn takes typed text: on a dialog, letters are the
     // dialog's own shortcuts ("y" approves in Codex), so it keeps its buttons.
     // The backend types the reply in, so no tab on the session is needed.
-    this.setReplyTo(top && top.kind === "finished" ? top.session : null);
+    // A question Codex asked in the conversation is the exception: it put
+    // up no dialog, and a prompt is its answer.
+    this.setReplyTo(top && (top.kind === "finished" || this.asked(top.session) !== null) ? top.session : null);
   }
 
   /**
@@ -435,7 +460,7 @@ export class QuickDrawScreen implements MobileScreen {
     this.hand = session;
     // A prompt can be typed whenever no dialog is up; while the agent works,
     // the agent takes it as its next one.
-    this.setReplyTo(live && (kind === "finished" || kind === "open") ? live : null);
+    this.setReplyTo(live && (kind === "finished" || kind === "open" || this.asked(live) !== null) ? live : null);
   }
 
   private setReplyTo(session: QueueCardSession | null): void {
@@ -593,6 +618,7 @@ export class QuickDrawScreen implements MobileScreen {
 
     const lines = session.screen ?? null;
     const options = this.answerOptions(session, kind, lines);
+    const asked = options ? null : openQuestions(history.messages, lines);
     // Codex says only that it is waiting; the command it wants to run is on
     // its screen, above the options.
     const command = options && lines ? promptCommand(lines) : null;
@@ -617,7 +643,8 @@ export class QuickDrawScreen implements MobileScreen {
 
     // With the answers listed, the message already says what is asked; the
     // screen is quoted only when it is the one way to see the prompt.
-    const tail = lines && !options ? screenTail(lines) : [];
+    // A question asked in the conversation is already there to read.
+    const tail = lines && !options && !asked ? screenTail(lines) : [];
     if (tail.length > 0) {
       const screen = document.createElement("pre");
       screen.className = "quick-draw-screen";
@@ -673,6 +700,17 @@ export class QuickDrawScreen implements MobileScreen {
       el.dataset["label"] = option.label;
     }
 
+    // One question with choices: each choice is a prompt that answers it.
+    // Several questions need an answer to each, which is typed.
+    const choices = asked?.length === 1 && this.callbacks.onReply ? asked[0]!.options : [];
+    for (const choice of choices) {
+      const el = this.addOption(dock, choice, "quick-draw-answer quick-draw-choice", () => {
+        if (Date.now() - this.dealtAt < CARD_SETTLE_MS) return;
+        this.callbacks.onReply?.(session.id, choice);
+      });
+      el.dataset["choice"] = choice;
+    }
+
     const row = document.createElement("div");
     row.className = "quick-draw-row";
     dock.appendChild(row);
@@ -704,6 +742,14 @@ export class QuickDrawScreen implements MobileScreen {
       const kept = this.historyScroll?.key === this.shownKey ? this.historyScroll.fromBottom : null;
       scroll.scrollTop = kept === null ? scroll.scrollHeight : scroll.scrollHeight - kept;
     }
+  }
+
+  /** The questions `session`'s conversation ends on that a prompt would answer, or null. */
+  private asked(session: QueueCardSession): { title: string; options: string[] }[] | null {
+    const h = this.history.get(session.id);
+    if (!h) return null;
+    if (this.answerOptions(session, cardKind(session) ?? "open", session.screen ?? null)) return null;
+    return openQuestions(h.messages, session.screen ?? null);
   }
 
   /** The history held for a session's current wait, asking for it when there is none. */

@@ -925,3 +925,59 @@ describe("tool calls in a conversation", () => {
     expect(msgs.map((m) => m.dataset["phase"] ?? null)).toEqual(["commentary", null]);
   });
 });
+
+describe("a question Codex asked in the conversation", () => {
+  // Codex's question tool prints the questions and retitles the terminal as
+  // for an approval, with no dialog on screen (Codex 0.175, 11 December 2026).
+  const waiting: QueueCardSession = {
+    id: "q", name: "airplai", agent: "codex", attention: "input", attentionKind: "permission",
+    attentionAt: 7, message: "Waiting for approval",
+  };
+  const codexScreen = ["? Which colour?", "  • Red", "  • Green", "", "› Ask Codex to do anything", "  ← for agents · ? for shortcuts"];
+
+  function asking(questions: { title: string; options: string[] }[], lines = codexScreen) {
+    const onReply = vi.fn();
+    const onReplyTarget = vi.fn();
+    const screen = new QuickDrawScreen({
+      getSessions: () => [{ ...waiting, screen: lines }],
+      onGoTo: vi.fn(),
+      onAnswer: vi.fn(),
+      onBack: vi.fn(),
+      requestRefresh: vi.fn(),
+      requestMessages: () => true,
+      onReply,
+      onReplyTarget,
+    });
+    screen.render();
+    screen.setMessages({
+      sessionId: "q", start: 0, total: 2,
+      messages: [{ role: "user", text: "pick" }, { role: "assistant", text: "Which colour?\n- Red\n- Green", questions }],
+    });
+    return { screen, onReply, onReplyTarget };
+  }
+
+  it("offers one question's choices as answers, sent as a prompt", () => {
+    const { screen, onReply } = asking([{ title: "Which colour?", options: ["Red", "Green"] }]);
+    const choices = [...screen.element.querySelectorAll<HTMLElement>(".quick-draw-choice")];
+    expect(choices.map((c) => c.dataset["choice"])).toEqual(["Red", "Green"]);
+    settle();
+    choices[1]!.click();
+    expect(onReply).toHaveBeenCalledWith("q", "Green");
+  });
+
+  it("takes a typed answer and does not quote the terminal", () => {
+    const { screen, onReplyTarget } = asking([{ title: "Which colour?", options: [] }, { title: "Which size?", options: ["S", "L"] }]);
+    expect(onReplyTarget).toHaveBeenLastCalledWith({ id: "q", name: "airplai" });
+    expect(screen.element.querySelector(".quick-draw-screen")).toBeNull();
+    // Several questions need an answer each: no one tap covers them.
+    expect(screen.element.querySelector(".quick-draw-choice")).toBeNull();
+  });
+
+  it("leaves a dialog on screen to its own keys", () => {
+    const dialog = ["Would you like to run the following command?", "› 1. Yes, proceed (y)", "  2. No (esc)", "", "  Press enter to confirm or esc to cancel"];
+    const { screen, onReplyTarget } = asking([{ title: "Which colour?", options: ["Red"] }], dialog);
+    expect(screen.element.querySelector(".quick-draw-choice")).toBeNull();
+    expect(onReplyTarget).not.toHaveBeenCalledWith({ id: "q", name: "airplai" });
+    expect(screen.element.querySelectorAll(".quick-draw-answer")).toHaveLength(2);
+  });
+});

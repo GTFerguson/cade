@@ -648,6 +648,7 @@ export class MobileUI implements Component {
     return {
       getSessions: () => this.queueSessions(),
       onAnswer: (id: string, key: string, label: string) => this.answerFromQueue(screen(), id, key, label),
+      onReply: (id: string, text: string) => this.replyFromQueue(screen(), id, text),
       requestMessages: (id: string, before?: number) => {
         void queueApi.messages(id, before).then((page) => {
           if (page) screen().setMessages(page);

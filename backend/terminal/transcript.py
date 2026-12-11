@@ -48,14 +48,40 @@ class TranscriptMessage:
     tool: dict | None = field(default=None, compare=False)
     # Codex marks a reply as "commentary" (a note while it works) or final.
     phase: str | None = None
+    # Questions Codex put to the user in this message, each a title and the
+    # options it offered (possibly none): answered by the user's next prompt.
+    questions: list[dict] | None = field(default=None, compare=False)
 
     def to_dict(self) -> dict:
         d: dict = {"role": self.role, "text": self.text}
+        if self.questions:
+            d["questions"] = self.questions
         if self.tool is not None:
             d["tool"] = self.tool
         if self.phase:
             d["phase"] = self.phase
         return d
+
+
+def _codex_questions(item: dict) -> list[dict] | None:
+    """The questions a Codex message asks (its `request_user_input_async` tool).
+
+    Codex shows them in the conversation and carries on or ends its turn;
+    there is no dialog to pick from, and the user's next prompt answers.
+    """
+    asked = item.get("questions")
+    if not isinstance(asked, list):
+        return None
+    questions = []
+    for q in asked:
+        if not isinstance(q, dict) or not isinstance(q.get("title"), str):
+            continue
+        options = q.get("options")
+        questions.append({
+            "title": q["title"],
+            "options": [o for o in options if isinstance(o, str)] if isinstance(options, list) else [],
+        })
+    return questions or None
 
 
 def _clip(text: str) -> str:
@@ -235,7 +261,11 @@ def _codex_item(item: dict) -> list[TranscriptMessage]:
         text = _codex_text(item.get("content"))
         if not text.strip():
             return []
-        return [TranscriptMessage("assistant", _clip(text), phase=item.get("phase") or None)]
+        return [
+            TranscriptMessage(
+                "assistant", _clip(text), phase=item.get("phase") or None, questions=_codex_questions(item)
+            )
+        ]
     if kind == "CommandExecution":
         command = item.get("command")
         if isinstance(command, list):
