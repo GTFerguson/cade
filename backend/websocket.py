@@ -1366,6 +1366,7 @@ class ConnectionHandler:
                 session_key, self._connection_id, self._terminal_sizes.get(session_key)
             ):
                 await self._broadcast_pty_size(session_key)
+            terminal.input_trace.record(self._input_source(), input_data)
             await terminal.pty.write(input_data)
             # The user is dealing with whatever the agent was waiting on.
             if self._session.attention is not None:
@@ -1381,6 +1382,12 @@ class ConnectionHandler:
                 after = attention_after_keystroke(self._session.attention)
                 if apply_attention(self._session, after, self._session.attention_message if after else None):
                     await broadcast_attention(self._session)
+
+    def _input_source(self) -> str:
+        """This connection, as the input trace names it."""
+        from backend.terminal.input_trace import client_kind
+
+        return f"{client_kind(self._ws.headers.get('user-agent'))} tab {self._connection_id[:8]}"
 
     def _handle_set_label(self, data: dict) -> None:
         """The tab was renamed; listings and push notifications use the label."""

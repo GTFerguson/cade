@@ -1,7 +1,7 @@
 ---
 title: Remote Sessions
 created: 2026-10-14
-updated: 2026-12-11
+updated: 2026-12-15
 status: active
 tags: [technical, backend, frontend, sessions, mobile, transport, attention, push]
 ---
@@ -158,6 +158,22 @@ The frontend registers `sw.js` in production builds under the base path (`fronte
 ## Recent messages
 
 `GET /api/sessions/{id}/messages?before=&limit=` returns a page of a session's conversation (`{ sessionId, messages: [{ role, text }], start, total }`), oldest first, ending just before index `before` or at the latest; the phone's queue shows it on the card in hand and a session's conversation view in full, and each asks for the page before `start` when scrolled to the top. It was the `get-session-messages` socket message until 7 December 2026 (see [[#Why the queue uses HTTP, not the sockets]]). It is read from the agent's own transcript (`backend/terminal/transcript.py`): any attention hook can name it, so the endpoint records `transcript_path` (Claude Code sends it with every hook) and `thread_id` (Codex's notify) on the session even for events that change no state, and both survive an in-place upgrade. Codex's file is found by name, `~/.codex/sessions/YYYY/MM/DD/rollout-*-<thread>.jsonl` (`CODEX_HOME` if set). The parsers keep user prompts, the agent's replies and the tool calls, and skip thinking, sidechains, meta entries and prompts the agents' own machinery wrote (those starting with `<`). Each tool call carries a one-line `text` and a `tool` detail: its name, a title (the command's first line, or the file), what it was for, the full command, its status (`ok`, `error`, or `running` while no result has come), the last `MAX_OUTPUT_LINES` of its output, an edit's unified diff (up to `MAX_DIFF_TEXT`) and a todo list's items. A Claude Code call's result arrives in a later entry naming the call and fills in its output and status; edits are diffed from their old and new text, a new file shows as added lines, and a file read carries no output, since the output is the file. Codex 0.174 runs its tools through a JavaScript `exec` tool whose raw item says nothing about what ran, but writes each finished item as a structured `item_completed` event (`CommandExecution` with command, output and exit code, `FileChange` with a diff per file, `McpToolCall`, `AgentMessage` with its `phase`, `UserMessage`); a rollout with those events is read from them alone, an older one from its raw items. Codex marks its notes while it works as `phase: "commentary"`, kept so they can read quieter than its answers. A message in which Codex asks the user something (its `request_user_input_async` tool) carries `questions`, each a title and the options offered: the tool shows no dialog, see [[#A question Codex asks in the conversation]]. Both formats are internal to the agents, so unrecognised lines are skipped rather than failing the read. A parsed transcript is cached until the file's size or time changes, and read off the event loop. A Codex session whose hooks have not named its thread is given the one thread whose name its terminal title shows and whose rollout was started in the session's project (`codex_thread_shown`); with none or several, and no thread another live session runs, it has no transcript until a turn completes and notify names the thread.
+
+## Who typed what before a turn stopped
+
+Several things write to one agent: a desktop tab, a phone tab, the phone's queue through the backend, and every attached terminal answering the agent's queries on its own. When an agent says its turn was interrupted, nothing else records which of them sent the key, and the agents' own transcripts only say "interrupted".
+
+`backend/terminal/input_trace.py` keeps the last inputs to each terminal (`TRACE_LENGTH`), each with its source: `phone tab <id>` or `desktop tab <id>` for a socket (from the browser's user agent), `queue reply` and `queue answer` for the HTTP paths. The read loop feeds the agent's output through the same object. When the output carries Codex's "Conversation interrupted" or Claude Code's "Interrupted · What should" notice, one warning goes to `~/.cade/logs/cade.log`:
+
+```text
+Agent turn interrupted in session <id> (claude). Inputs before it: -4.2s desktop tab 1a2b3c4d: text(5) Enter; -0.1s phone tab 9f8e7d6c: ESC
+```
+
+It lists the inputs of the last `REPORT_WINDOW_S` seconds, or says there were none, which means the agent stopped without anyone typing.
+
+- **Typed text is never kept**, only its length. Keys are named (`ESC`, `^C`, `Enter`, `paste(n)`), and what a terminal sends by itself is labelled `focus`, `report` or `mouse` so it can be told apart from a keystroke.
+- **A repainted notice is not a new interruption.** An agent redraws its screen, notice included, when it is resized. The same notice is reported again only after new input or once the window has passed.
+- **Not verified against a live interruption yet.** The unit tests cover the recorder and its wiring; no interruption has been captured in the installed app.
 
 ## Replying without a tab
 

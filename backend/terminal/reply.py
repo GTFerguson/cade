@@ -82,7 +82,9 @@ async def reply_to_session(session, text: str) -> str | None:
     if reason is not None:
         return reason
     terminal = session.get_terminal(SessionKey.CLAUDE)
-    await terminal.pty.write(reply_input(text, terminal.paste_watch.enabled))
+    typed = reply_input(text, terminal.paste_watch.enabled)
+    terminal.input_trace.record("queue reply", typed)
+    await terminal.pty.write(typed)
     after = attention_after_keystroke(session.attention)
     if apply_attention(session, after, session.attention_message if after else None):
         await broadcast_attention(session)
@@ -144,6 +146,7 @@ async def answer_session(session, key: str, label: str) -> str | None:
         return "the session has no running agent terminal"
     if not dialog_offers(await terminal.screen.lines(terminal), key, label):
         return "the prompt on the session has changed"
+    terminal.input_trace.record("queue answer", key)
     await terminal.pty.write(key)
     after = attention_after_keystroke(session.attention)
     if apply_attention(session, after, session.attention_message if after else None):

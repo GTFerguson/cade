@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 
 from backend.protocol import SessionKey
 from backend.terminal.attention import AgentTitleWatch
+from backend.terminal.input_trace import InputTrace
 from backend.terminal.reply import BracketedPasteWatch
 from backend.terminal.screen import ScreenModel
 from backend.terminal.pty import PTYManager
@@ -130,6 +131,10 @@ class TerminalState:
     paste_watch: BracketedPasteWatch = field(default_factory=BracketedPasteWatch, repr=False)
     # The screen as the agent draws it, for devices with no tab on the session.
     screen: ScreenModel = field(default_factory=ScreenModel, repr=False)
+    # Who typed what lately, reported when the agent says it was interrupted.
+    input_trace: InputTrace = field(default_factory=InputTrace, repr=False)
+    # Names the terminal in that report; set when the session is created.
+    trace_label: str = "a terminal"
 
     @property
     def first_seq(self) -> int:
@@ -196,6 +201,7 @@ class TerminalState:
             async for data in self.pty.read():
                 self.publish(data)
                 self.paste_watch.feed(data)
+                self.input_trace.feed(data, self.trace_label)
                 if self.title_watch is not None:
                     self.title_watch.feed(data)
         except asyncio.CancelledError:
@@ -300,7 +306,7 @@ class PTYSession:
 
     def add_terminal(self, session_key: str, pty: PTYManager) -> TerminalState:
         """Add a new terminal with the given session key."""
-        terminal = TerminalState(pty=pty)
+        terminal = TerminalState(pty=pty, trace_label=f"session {self.id} ({session_key})")
         if session_key == SessionKey.CLAUDE:
             terminal.title_watch = AgentTitleWatch(self)
         self.terminals[session_key] = terminal
