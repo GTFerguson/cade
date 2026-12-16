@@ -15,9 +15,10 @@ describe("the composer", () => {
     document.body.append(host);
     const onComposerChange = vi.fn();
     const sendComposed = vi.fn();
+    const onConversation = vi.fn();
     toolbar = new TouchToolbar({
       sendInput: vi.fn(), sendComposed, onCmd: vi.fn(), onFontStep: vi.fn(), onRepaint: vi.fn(),
-      onComposerChange,
+      onComposerChange, onConversation,
     });
     toolbar.initialize();
     const input = host.querySelector("textarea")!;
@@ -25,7 +26,7 @@ describe("the composer", () => {
       input.value = text;
       input.dispatchEvent(new Event("input"));
     };
-    return { toolbar, input, type, onComposerChange, sendComposed };
+    return { toolbar, input, type, onComposerChange, sendComposed, onConversation };
   }
 
   it("says when it starts and stops holding text, not on every keystroke", () => {
@@ -48,6 +49,18 @@ describe("the composer", () => {
     const { toolbar, onComposerChange } = setup();
     toolbar.restoreComposer("try again");
     expect(onComposerChange).toHaveBeenLastCalledWith(true);
+  });
+
+  it("offers [convo] back to the conversation only where it is asked for", () => {
+    const { toolbar, onConversation } = setup();
+    const bar = document.getElementById("touch-toolbar")!;
+    const convo = bar.querySelector<HTMLButtonElement>(".key-convo")!;
+    expect(convo.textContent).toBe("[convo]");
+    expect(bar.classList.contains("no-conversation")).toBe(true);
+    toolbar.setParts({ keys: true, composer: true, conversation: true });
+    expect(bar.classList.contains("no-conversation")).toBe(false);
+    convo.click();
+    expect(onConversation).toHaveBeenCalled();
   });
 
   it("keeps the terminal keys shut until [keys] is tapped", () => {

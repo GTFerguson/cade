@@ -152,6 +152,10 @@ export class MobileUI implements Component {
       sendInput: (data) => this.callbacks.sendInput(data),
       sendComposed: (text) => this.sendComposed(text),
       onCmd: () => this.openCommandMenu(),
+      onConversation: () => {
+        const active = this.activeConversation();
+        if (active) this.openSession(active);
+      },
       onFontStep: (direction) => stepTerminalFontSize(direction),
       onRepaint: () => this.callbacks.onRepaint(),
       onKeyboardChange: (open) => this.callbacks.setKeyboardOpen(open),
@@ -236,6 +240,8 @@ export class MobileUI implements Component {
       pr: t.pr ?? null,
     }));
     this.strip.render(tabs, this.agentLabel);
+    // The tab in front may have changed, and with it whether [convo] applies.
+    this.fitToolbar();
     // An open tab's attention just changed: the queue should hear of it now,
     // not at its next timed refresh.
     if (this.activeQueue && this.screenManager.current() === this.activeQueue) {
@@ -395,12 +401,13 @@ export class MobileUI implements Component {
   // ─── Screen navigation ───────────────────────────────
 
   private openCommandMenu(): void {
-    // Toggle: if menu is already open, close it
-    if (this.screenManager.depth > 0) {
-      this.screenManager.popToRoot();
-      this.activeViewer = null;
+    // [cmd] closes the menu when it is on top. Over anything else it opens
+    // the menu on top of it: closing everything here dropped a conversation
+    // to its terminal.
+    if (this.activeMenu && this.screenManager.current() === this.activeMenu) {
+      this.screenManager.pop();
       this.activeMenu = null;
-      this.focusTerminal();
+      if (this.screenManager.current() === null) this.focusTerminal();
       return;
     }
 
@@ -444,7 +451,8 @@ export class MobileUI implements Component {
       onBack: () => {
         this.screenManager.pop();
         this.activeViewer = null;
-        this.focusTerminal();
+        this.activeMenu = null;
+        if (this.screenManager.current() === null) this.focusTerminal();
       },
       getCurrentFileName: () => {
         if (!this.currentPath) return null;
@@ -501,6 +509,9 @@ export class MobileUI implements Component {
     this.toolbar?.setParts({
       keys: !onQueue,
       composer: !onQueue || queue.replyTarget() !== null,
+      // Only on the terminal itself, and only for a session the backend
+      // runs: that is what a conversation is read from.
+      conversation: this.screenManager.current() === null && this.activeConversation() !== null,
     });
   }
 
@@ -597,6 +608,7 @@ export class MobileUI implements Component {
       } else {
         this.listedAt = Date.now();
         this.liveSessions = sessions;
+        this.fitToolbar();
         this.activeMenu?.refresh();
         this.activeQueue?.render();
         this.activeQueue?.setStatus(null);
@@ -758,6 +770,7 @@ export class MobileUI implements Component {
       const session = this.liveSessions.find((s) => s.id === id);
       if (session) this.callbacks.onAdoptSession(session);
     }
+    this.fitToolbar();
     this.focusTerminal();
   }
 

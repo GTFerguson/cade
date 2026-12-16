@@ -49,6 +49,8 @@ export interface TouchToolbarCallbacks {
   /** A composed prompt: pasted as one block, then Enter. */
   sendComposed: (text: string) => void;
   onCmd: () => void;
+  /** Back from the terminal to the session's conversation. */
+  onConversation?: () => void;
   onFontStep: (direction: 1 | -1) => void;
   onRepaint: () => void;
   /** The on-screen keyboard opened or closed. */
@@ -97,6 +99,18 @@ export class TouchToolbar implements Component {
       this.callbacks.onCmd();
     });
     this.cmdButton = cmd;
+
+    // The way back from [terminal]: hidden unless the terminal is showing
+    // and its session has a conversation (see setParts).
+    const convo = document.createElement("button");
+    convo.className = "touch-toolbar-btn key-convo";
+    convo.textContent = "[convo]";
+    convo.setAttribute("aria-label", "back to the conversation");
+    convo.addEventListener("mousedown", (e) => e.preventDefault());
+    convo.addEventListener("click", (e) => {
+      e.preventDefault();
+      this.callbacks.onConversation?.();
+    });
 
     const input = document.createElement("textarea");
     input.className = "touch-composer-input";
@@ -148,6 +162,7 @@ export class TouchToolbar implements Component {
     });
 
     composerRow.appendChild(cmd);
+    composerRow.appendChild(convo);
     composerRow.appendChild(keysToggle);
     composerRow.appendChild(input);
     composerRow.appendChild(send);
@@ -169,6 +184,7 @@ export class TouchToolbar implements Component {
 
     this.toolbar.appendChild(composerRow);
     this.toolbar.appendChild(keys);
+    this.toolbar.classList.add("no-conversation");
   }
 
   private runKey(key: ToolbarKey): void {
@@ -234,7 +250,8 @@ export class TouchToolbar implements Component {
    * in hand takes a typed reply. The bar's height follows, and every screen
    * sits on it through --touch-toolbar-height.
    */
-  setParts(parts: { keys: boolean; composer: boolean }): void {
+  setParts(parts: { keys: boolean; composer: boolean; conversation?: boolean }): void {
+    this.toolbar.classList.toggle("no-conversation", !parts.conversation);
     this.toolbar.classList.toggle("no-keys", !parts.keys);
     this.toolbar.classList.toggle("no-composer", !parts.composer);
   }

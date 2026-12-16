@@ -186,8 +186,16 @@
 .touch-toolbar.no-keys .touch-keys,
 .touch-toolbar:not(.keys-open) .touch-keys,
 .touch-toolbar.no-keys .key-toggle,
-.touch-toolbar.no-composer .touch-composer {
+.touch-toolbar.no-composer .touch-composer,
+.touch-toolbar.no-conversation .key-convo {
   display: none;
+}
+
+.touch-composer .touch-toolbar-btn.key-convo {
+  flex: 0 0 auto;
+  padding: 0 6px;
+  height: 36px;
+  color: var(--text-secondary);
 }
 
 .touch-composer .touch-toolbar-btn.key-toggle {
