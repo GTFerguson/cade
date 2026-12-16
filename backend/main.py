@@ -1075,10 +1075,11 @@ def create_app(config: Config | None = None) -> FastAPI:
         session_id: str,
         cade_session: str | None = Cookie(default=None),
     ) -> JSONResponse:
-        """End a session nothing is attached to.
+        """End a session, whether or not tabs are open on it.
 
-        For sessions left running with no tab. One with a client attached is
-        in use and is refused: closing its tab is how that one ends.
+        The phone ends sessions the desktop has open. Every attached tab is
+        told the session has ended so it closes: left open, it would make the
+        session again under the same id on its next reconnect.
         """
         cfg = get_config()
         if cfg.auth_enabled and not validate_session_cookie(cade_session or "", cfg):
@@ -1087,8 +1088,13 @@ def create_app(config: Config | None = None) -> FastAPI:
         session = registry.get(session_id)
         if session is None:
             return JSONResponse({"error": "No such session"}, status_code=404)
-        if session.connected_clients:
-            return JSONResponse({"error": "Session is attached to a tab"}, status_code=409)
+        frame = {"type": MessageType.SESSION_ENDED, "sessionId": session_id}
+        for ws in list(session.connected_clients):
+            try:
+                await ws.send_json(frame)
+            except Exception:  # noqa: BLE001 — a dead tab has nothing left to close
+                pass
+        logger.info("Session %s ended by request (%d tabs told to close)", session_id, len(session.connected_clients))
         await registry.remove(session_id)
         return JSONResponse({"status": "ended"})
 

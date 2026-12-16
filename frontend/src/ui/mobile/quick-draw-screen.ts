@@ -69,6 +69,8 @@ export interface QuickDrawCallbacks {
   onBack: () => void;
   /** Open the session's raw terminal: the escape hatch from the conversation view. */
   onTerminal?: (id: string) => void;
+  /** End the session, wherever it is open; offered on a session opened on its own. */
+  onEnd?: (id: string) => void;
   /** Ask for fresh sessions; called on a timer while the screen shows. */
   requestRefresh: () => void;
   /** The card in hand changed: the session a typed reply would go to, or null. */
@@ -82,6 +84,9 @@ export interface QuickDrawCallbacks {
   /** Send `text` to the session's agent as a prompt: an answer picked for a question it asked. */
   onReply?: (id: string, text: string) => void;
 }
+
+/** How long [end] waits for the tap that confirms it. */
+export const END_CONFIRM_MS = 4_000;
 
 /** Why the sessions on show may be out of date. */
 export type QueueStatus = "updating" | "offline";
@@ -280,7 +285,12 @@ export class QuickDrawScreen implements MobileScreen {
   private hand: QueueCardSession | null = null;
   /** Whether what shows may be out of date, said in the header; null when it is current. */
   private status: QueueStatus | null = null;
-  private queueSize = 0;
+  /** [end] was tapped once on this session; a second tap ends it. */
+  private endArmed: string | null = null;
+  private endTimer: ReturnType<typeof setTimeout> | null = null;
+  private endRefused: string | null = null;
+  /** The focused session has been listed by the backend at least once. */
+  private focusSeen = false;
   /** What the body last showed, less the waiting times, to skip redraws that change nothing. */
   private shownSignature: string | null = null;
   /** A reply on its way to a session, or one that did not get there and why. */
@@ -406,7 +416,6 @@ export class QuickDrawScreen implements MobileScreen {
     }
 
     const top = dealt[0];
-    this.queueSize = queue.length;
     this.renderHeader();
     this.paint(top ? waitKey(top.session) : null, (now) => {
       // The waiting sessions' bars sit at the top, the next one nearest the
@@ -444,7 +453,7 @@ export class QuickDrawScreen implements MobileScreen {
     if (session) {
       for (const key of this.answered) if (key !== waitKey(session)) this.answered.delete(key);
     }
-    this.queueSize = 0;
+    if (live) this.focusSeen = true;
     this.hand = session;
     this.renderHeader();
     this.paint(session ? waitKey(session) : null, (now) => {
@@ -453,7 +462,8 @@ export class QuickDrawScreen implements MobileScreen {
       } else {
         const gone = document.createElement("div");
         gone.className = "quick-draw-current quick-draw-empty";
-        gone.textContent = "session ended";
+        // A session started from the phone is not listed until its tab connects.
+        gone.textContent = this.focusSeen ? "session ended" : "starting…";
         this.body.appendChild(gone);
       }
     });
@@ -716,6 +726,11 @@ export class QuickDrawScreen implements MobileScreen {
     dock.appendChild(row);
     if (this.focus !== null) {
       this.addOption(row, "[terminal]", "quick-draw-terminal", () => this.callbacks.onTerminal?.(session.id));
+      if (this.callbacks.onEnd && handMark !== "ended") {
+        const armed = this.endArmed === session.id;
+        const end = this.addOption(row, armed ? "[end it?]" : "[end]", "quick-draw-end", () => this.end(session.id));
+        if (armed) end.querySelector<HTMLElement>(".option-label")!.dataset["tone"] = "bad";
+      }
       this.addOption(row, "[queue]", "quick-draw-back", () => this.callbacks.onBack());
       return;
     }
@@ -922,9 +937,43 @@ export class QuickDrawScreen implements MobileScreen {
     this.renderHeader();
   }
 
+  /**
+   * No banner: the strip counts the queue and each card names its session.
+   * The header is a line only while what shows may be out of date.
+   */
   private renderHeader(): void {
-    const parts = [this.focus !== null ? (this.hand?.name ?? "session") : "queue", ...(this.queueSize > 0 ? [String(this.queueSize)] : []), ...(this.status ? [this.status] : [])];
-    this.header.textContent = `[ ${parts.join(" · ")} ]`;
+    const line = this.endRefused ? `not ended: ${this.endRefused}` : this.status;
+    this.header.hidden = line === null;
+    this.header.textContent = line ?? "";
+  }
+
+  /** Ending the session did not go through; the header says why until [end] is tried again. */
+  endFailed(reason: string): void {
+    this.endRefused = reason;
+    this.renderHeader();
+  }
+
+  /**
+   * Ending kills the agent, so it takes a second tap; the first only asks,
+   * and stops asking after a few seconds.
+   */
+  private end(id: string): void {
+    this.endRefused = null;
+    this.renderHeader();
+    if (this.endTimer) clearTimeout(this.endTimer);
+    this.endTimer = null;
+    if (this.endArmed === id) {
+      this.endArmed = null;
+      this.callbacks.onEnd?.(id);
+    } else {
+      this.endArmed = id;
+      this.endTimer = setTimeout(() => {
+        this.endArmed = null;
+        this.endTimer = null;
+        this.render();
+      }, END_CONFIRM_MS);
+    }
+    this.render();
   }
 
   /**
@@ -1061,6 +1110,7 @@ export class QuickDrawScreen implements MobileScreen {
 
   dispose(): void {
     this.onHide();
+    if (this.endTimer) clearTimeout(this.endTimer);
     this.optionEls = [];
     this.actions = [];
   }

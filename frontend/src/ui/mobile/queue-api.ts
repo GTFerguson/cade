@@ -13,6 +13,7 @@
 
 import { apiBase } from "../../config/config";
 import type { LiveSessionInfo } from "../../types";
+import type { ProjectsListing } from "../../local/project-picker";
 import type { MessagesPage } from "./quick-draw-screen";
 
 /** How long a queue request may take before the phone gives up on it. */
@@ -27,6 +28,10 @@ export interface QueueApi {
   reply(sessionId: string, text: string): Promise<string | null>;
   /** Pick a dialog option by its key; why it was not, or null once it was. */
   answer(sessionId: string, key: string, label: string): Promise<string | null>;
+  /** End a session and close the tabs open on it, anywhere; why it was not, or null once it was. */
+  end(sessionId: string): Promise<string | null>;
+  /** The projects a new session can be started in, and the agents it can run; null when not listed. */
+  projects(): Promise<ProjectsListing | null>;
 }
 
 async function request(path: string, init: RequestInit = {}): Promise<Response> {
@@ -80,4 +85,22 @@ export const queueApi: QueueApi = {
   reply: (sessionId, text) => act(`/api/sessions/${encodeURIComponent(sessionId)}/reply`, { text }),
   answer: (sessionId, key, label) =>
     act(`/api/sessions/${encodeURIComponent(sessionId)}/answer`, { key, label }),
+  async end(sessionId) {
+    let res: Response;
+    try {
+      res = await request(`/api/sessions/${encodeURIComponent(sessionId)}`, { method: "DELETE" });
+    } catch {
+      return "the phone could not reach CADE; try again in a moment";
+    }
+    // Already gone is what was asked for.
+    return res.ok || res.status === 404 ? null : `CADE refused it (${res.status})`;
+  },
+  async projects() {
+    try {
+      const res = await request("/api/projects");
+      return res.ok ? ((await res.json()) as ProjectsListing) : null;
+    } catch {
+      return null;
+    }
+  },
 };

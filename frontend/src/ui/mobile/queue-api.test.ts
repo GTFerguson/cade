@@ -47,6 +47,18 @@ describe("the queue's HTTP requests", () => {
     expect(await queueApi.messages("gone")).toBeNull();
   });
 
+  it("ends a session with DELETE, counting one already gone as ended", async () => {
+    const fetch = vi.fn((_url: string, _init: RequestInit) => json({ status: "ended" }));
+    vi.stubGlobal("fetch", fetch);
+    expect(await queueApi.end("s")).toBeNull();
+    expect(fetch.mock.calls[0]![0]).toMatch(/\/api\/sessions\/s$/);
+    expect(fetch.mock.calls[0]![1].method).toBe("DELETE");
+    vi.stubGlobal("fetch", vi.fn(() => json({ error: "No such session" }, 404)));
+    expect(await queueApi.end("gone")).toBeNull();
+    vi.stubGlobal("fetch", vi.fn(() => json({ error: "Unauthorized" }, 401)));
+    expect(await queueApi.end("s")).toBe("CADE refused it (401)");
+  });
+
   it("posts an answer and reads back whether it went in", async () => {
     const fetch = vi.fn((_url: string, _init: RequestInit) => json({ ok: true, reason: null }));
     vi.stubGlobal("fetch", fetch);

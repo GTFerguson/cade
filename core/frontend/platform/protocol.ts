@@ -50,6 +50,7 @@ export const MessageType = {
   PTY_SIZE: "pty-size",
   SESSION_LIST: "session-list",
   SESSION_ATTENTION: "session-attention",
+  SESSION_ENDED: "session-ended",
   SESSION_PR: "session-pr",
   SESSION_CONTEXT: "session-context",
   GROUP_CHANGED: "group-changed",

@@ -982,6 +982,21 @@ function injectMobileRemote(ws: WebSocketClient): void {
   queueApi.reply = () => after(400, replies++ > 0 ? null : "the session has ended");
   // A dialog answer from a card, typed in as the backend would.
   queueApi.answer = () => after(300, null);
+  // Ending a session from its conversation, and the projects [new] offers.
+  queueApi.end = () => after(300, null);
+  queueApi.projects = () =>
+    after(200, {
+      root: "/home/demo/projects",
+      projects: [
+        { name: "cade", path: "/home/demo/projects/cade", modified: Date.now() / 1000 - 300, handoffs: 1 },
+        { name: "nkrdn", path: "/home/demo/projects/nkrdn", modified: Date.now() / 1000 - 7200, handoffs: 0 },
+        { name: "padarax", path: "/home/demo/projects/padarax", modified: Date.now() / 1000 - 90000, handoffs: 2 },
+      ],
+      agents: [
+        { id: "claude-code", name: "Claude Code", available: true, default: true },
+        { id: "codex", name: "Codex", available: true, default: false },
+      ],
+    });
   // File listing for the search screen, answered the same way.
   const files = () =>
     ws.injectEvent("file-list", {

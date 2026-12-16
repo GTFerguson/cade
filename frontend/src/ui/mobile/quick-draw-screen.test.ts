@@ -100,18 +100,21 @@ describe("the quick-draw screen", () => {
     const { screen, card } = setup([{ ...done, attention: "working" }]);
     expect(card()).toBeNull();
     expect(screen.element.querySelector(".quick-draw-empty")!.textContent).toBe("nothing waiting");
-    expect(screen.element.querySelector(".mobile-screen-header")!.textContent).toBe("[ queue ]");
   });
 
-  it("says in its header when what it shows may be out of date, and when it is current again", () => {
+  it("has no banner, only a line while what it shows may be out of date", () => {
+    // The strip already counts the queue and the card names its session;
+    // a banner saying so again took a row of the phone for nothing.
     const { screen } = setup([perm, done]);
-    const header = () => screen.element.querySelector(".mobile-screen-header")!.textContent;
+    const header = () => screen.element.querySelector<HTMLElement>(".mobile-screen-header")!;
+    expect(header().hidden).toBe(true);
     screen.setStatus("updating");
-    expect(header()).toBe("[ queue · 2 · updating ]");
+    expect(header().hidden).toBe(false);
+    expect(header().textContent).toBe("updating");
     screen.setStatus("offline");
-    expect(header()).toBe("[ queue · 2 · offline ]");
+    expect(header().textContent).toBe("offline");
     screen.setStatus(null);
-    expect(header()).toBe("[ queue · 2 ]");
+    expect(header().hidden).toBe(true);
   });
 
   it("leads each row with the tab's status glyph, then the group and name, with only the wait's age at the right", () => {
@@ -128,10 +131,6 @@ describe("the quick-draw screen", () => {
     expect(card.querySelector(".quick-draw-what")!.textContent).toBe("1m");
   });
 
-  it("says how many are waiting", () => {
-    const { screen } = setup([perm, done]);
-    expect(screen.element.querySelector(".mobile-screen-header")!.textContent).toBe("[ queue · 2 ]");
-  });
 });
 
 const DIALOG = [
@@ -760,6 +759,7 @@ describe("a session opened on its own", () => {
     const onTerminal = vi.fn();
     const onBack = vi.fn();
     const onAnswer = vi.fn();
+    const onEnd = vi.fn();
     const screen = new QuickDrawScreen(
       {
         getSessions: () => withScreens(sessions, screens),
@@ -767,6 +767,7 @@ describe("a session opened on its own", () => {
         onAnswer,
         onBack,
         onTerminal,
+        onEnd,
         requestRefresh: vi.fn(),
         requestMessages,
       },
@@ -778,14 +779,53 @@ describe("a session opened on its own", () => {
       screen.render();
     };
     const card = () => screen.element.querySelector<HTMLElement>(".quick-draw-card");
-    return { screen, set, card, requestMessages, onTerminal, onBack, onAnswer };
+    return { screen, set, card, requestMessages, onTerminal, onBack, onAnswer, onEnd };
   }
   const working: QueueCardSession = { id: "w", name: "nkrdn", attention: "working", attentionAt: 5 };
 
-  it("names the session in its header, and says on the card what it is doing and which agent it runs", () => {
-    const { screen, card } = focused([{ ...working, agent: "codex" }], "w");
-    expect(screen.element.querySelector(".mobile-screen-header")!.textContent).toBe("[ nkrdn ]");
+  it("says on the card what the session is doing and which agent it runs", () => {
+    const { card } = focused([{ ...working, agent: "codex" }], "w");
     expect(card()!.querySelector(".quick-draw-name")!.textContent).toBe("working · Codex");
+  });
+
+  it("ends the session on a second tap of [end], and not on the first", () => {
+    const { screen, onEnd } = focused([working], "w");
+    const end = () => screen.element.querySelector<HTMLElement>(".quick-draw-end")!;
+    end().click();
+    expect(onEnd).not.toHaveBeenCalled();
+    expect(end().textContent).toBe("[end it?]");
+    end().click();
+    expect(onEnd).toHaveBeenCalledWith("w");
+  });
+
+  it("says why when ending did not go through", () => {
+    const { screen } = focused([working], "w");
+    screen.endFailed("the phone could not reach CADE");
+    const header = screen.element.querySelector<HTMLElement>(".mobile-screen-header")!;
+    expect(header.hidden).toBe(false);
+    expect(header.textContent).toBe("not ended: the phone could not reach CADE");
+    screen.element.querySelector<HTMLElement>(".quick-draw-end")!.click();
+    expect(header.hidden).toBe(true);
+  });
+
+  it("disarms [end] when the second tap does not come", () => {
+    const { screen, onEnd } = focused([working], "w");
+    const end = () => screen.element.querySelector<HTMLElement>(".quick-draw-end")!;
+    end().click();
+    vi.advanceTimersByTime(10_000);
+    expect(end().textContent).toBe("[end]");
+    end().click();
+    expect(onEnd).not.toHaveBeenCalled();
+  });
+
+  it("says a session just started is starting, not ended, until the backend lists it", () => {
+    const { screen, card, set } = focused([], "new");
+    expect(screen.element.querySelector(".quick-draw-empty")!.textContent).toBe("starting…");
+    set([{ id: "new", name: "cade", attention: null, attentionAt: 0 }]);
+    expect(card()!.dataset["session"]).toBe("new");
+    set([]);
+    expect(screen.element.querySelector(".quick-draw-empty")).toBeNull();
+    expect(card()!.dataset["session"]).toBe("new");
   });
 
   it("shows its conversation whatever it is doing, with no queue around it", () => {
@@ -794,7 +834,7 @@ describe("a session opened on its own", () => {
     expect(card()!.querySelector(".quick-draw-status")!.getAttribute("data-state")).toBe("working");
     expect(screen.element.querySelector(".quick-draw-waiting")).toBeNull();
     const dock = [...screen.element.querySelectorAll(".quick-draw-dock .option-label")].map((e) => e.textContent);
-    expect(dock).toEqual(["[terminal]", "[queue]"]);
+    expect(dock).toEqual(["[terminal]", "[end]", "[queue]"]);
   });
 
   it("takes a prompt while working or finished, but not while a dialog is up", () => {

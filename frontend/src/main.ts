@@ -921,6 +921,15 @@ class App {
       showBadge();
     });
 
+    // Ended from another device, the phone usually. Kept open, the tab would
+    // make the session again on its next reconnect and restart the agent.
+    tab.ws.on("session-ended", () => {
+      void this.tabManager.closeTab(tab.id).then(() => {
+        this.renderTabBar();
+        this.mobileUI?.refresh();
+      });
+    });
+
     tab.ws.on("session-attention", (msg) => {
       const previous = this.attentionByTab.get(tab.id) ?? null;
       this.attentionByTab.set(tab.id, msg.attention);
@@ -1628,6 +1637,19 @@ class App {
         // running, so it only drops the tab and does not end the session.
         const id = this.tabManager.getActiveTabId();
         if (id) this.tabManager.closeTab(id);
+      },
+      onCreateSession: (path, agent) => {
+        rememberRecentProject(path);
+        const group = this.tabManager.getOpenWorkspace();
+        const tab = this.tabManager.createTab(path, {
+          ...(group && { group }),
+          ...(agent && { agent }),
+          // Asking for a session from the phone is asking for its agent,
+          // whatever the idle-shell setting says.
+          startAgent: true,
+        });
+        this.tabManager.switchTab(tab.id);
+        return tab.id;
       },
       onAdoptSession: (session) => {
         const adopted = this.tabManager.adoptSession(

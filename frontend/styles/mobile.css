@@ -497,14 +497,14 @@
 
 /* ── Command Menu ────────────────────────────────────── */
 
-:is(.mobile-command-menu, .mobile-quick-draw) .options-list {
+:is(.mobile-command-menu, .mobile-quick-draw, .mobile-new-session) .options-list {
   display: flex;
   flex-direction: column;
   width: 100%;
   padding-bottom: 12px;
 }
 
-:is(.mobile-command-menu, .mobile-quick-draw) .option {
+:is(.mobile-command-menu, .mobile-quick-draw, .mobile-new-session) .option {
   padding: 0 16px;
   color: var(--text-secondary);
   cursor: pointer;
@@ -520,30 +520,30 @@
   -webkit-tap-highlight-color: transparent;
 }
 
-:is(.mobile-command-menu, .mobile-quick-draw) .option:active {
+:is(.mobile-command-menu, .mobile-quick-draw, .mobile-new-session) .option:active {
   background: var(--bg-hover);
 }
 
-:is(.mobile-command-menu, .mobile-quick-draw) .option.selected {
+:is(.mobile-command-menu, .mobile-quick-draw, .mobile-new-session) .option.selected {
   background: var(--accent-red);
   color: var(--bg-primary);
 }
 
-:is(.mobile-command-menu, .mobile-quick-draw) .option.selected .option-meta {
+:is(.mobile-command-menu, .mobile-quick-draw, .mobile-new-session) .option.selected .option-meta {
   color: var(--bg-primary);
   opacity: 0.6;
 }
 
 /* A tone would vanish against the selected row's fill. */
-:is(.mobile-command-menu, .mobile-quick-draw) .option.selected [data-tone] {
+:is(.mobile-command-menu, .mobile-quick-draw, .mobile-new-session) .option.selected [data-tone] {
   color: inherit;
 }
 
-:is(.mobile-command-menu, .mobile-quick-draw) .option-label {
+:is(.mobile-command-menu, .mobile-quick-draw, .mobile-new-session) .option-label {
   flex-shrink: 0;
 }
 
-:is(.mobile-command-menu, .mobile-quick-draw) .option-meta {
+:is(.mobile-command-menu, .mobile-quick-draw, .mobile-new-session) .option-meta {
   color: var(--text-muted);
   font-size: 11px;
   flex: 1;
@@ -560,7 +560,7 @@
   padding: 10px 16px 2px;
 }
 
-:is(.mobile-command-menu, .mobile-quick-draw) .section-label {
+:is(.mobile-command-menu, .mobile-quick-draw, .mobile-new-session) .section-label {
   font-size: 10px;
   color: var(--text-muted);
   text-transform: uppercase;
@@ -883,6 +883,34 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
+}
+
+/* No banner on the queue: the strip counts it and each card names its
+   session. The header is only a quiet line while the list may be stale or
+   an [end] did not go through. */
+.mobile-quick-draw .mobile-screen-header {
+  justify-content: flex-start;
+  padding: 4px 16px;
+  font-size: 12px;
+  color: var(--text-muted);
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.mobile-quick-draw .mobile-screen-header[hidden] {
+  display: none;
+}
+
+/* Ending kills the agent: the confirming tap is drawn as the warning it is. */
+.mobile-quick-draw .quick-draw-end:not(.selected) .option-label[data-tone="bad"] {
+  color: var(--accent-red);
+}
+
+/* ── Starting a session ─────────────────────────────── */
+
+.mobile-new-session .new-session-note {
+  color: var(--text-muted);
+  padding: 12px 16px;
 }
 
 /* The other sessions' bars at the top, capped so a long queue cannot crowd

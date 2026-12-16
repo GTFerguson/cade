@@ -8,6 +8,8 @@
 
 import type { Component, FileChangesMessage, LiveSessionInfo } from "../types";
 import { queueApi } from "./mobile/queue-api";
+import { NewSessionScreen } from "./mobile/new-session";
+import { rememberAgent, rememberedAgent } from "../local/project-picker";
 import { sessionToEnter } from "./mobile/landing";
 import { liveSessionName } from "../tabs/session-title";
 import { openExternal } from "@core/platform/tauri-bridge";
@@ -65,6 +67,8 @@ export interface MobileUICallbacks {
   onAdoptSession: (session: LiveSessionInfo) => void;
   /** Close the active tab; its session keeps running on the backend. */
   onCloseActiveTab: () => void;
+  /** Open a tab on a new session in `path` running `agent`; its id, which is the session's. */
+  onCreateSession: (path: string, agent: string | null) => string;
   getActiveWs: () => WebSocketClient;
   /**
    * The session whose agent terminal the composer types into, or null when
@@ -430,6 +434,7 @@ export class MobileUI implements Component {
       onTheme: () => this.callbacks.onTheme(),
       getPushState: () => this.pushLabel(),
       onTogglePush: () => void this.togglePush(),
+      onNewSession: () => this.openNewSession(),
       onDetach: () => {
         this.screenManager.popToRoot();
         this.activeViewer = null;
@@ -662,6 +667,7 @@ export class MobileUI implements Component {
         ...this.cardCallbacks(() => view),
         onGoTo: () => undefined,
         onTerminal: (sessionId) => this.openTerminal(sessionId),
+        onEnd: (sessionId) => this.endSession(view, sessionId),
         onBack: () => {
           this.screenManager.pop();
           this.activeQueue = parent;
@@ -678,6 +684,45 @@ export class MobileUI implements Component {
     );
     this.activeQueue = view;
     this.screenManager.push(view);
+  }
+
+  /** Pick a project; the new session opens as its conversation, with the queue behind it. */
+  private openNewSession(): void {
+    const screen = new NewSessionScreen({
+      loadProjects: () => queueApi.projects(),
+      rememberedAgent,
+      onCreate: (path, agent) => {
+        rememberAgent(agent);
+        const id = this.callbacks.onCreateSession(path, agent);
+        this.screenManager.popToRoot();
+        this.activeViewer = null;
+        this.activeMenu = null;
+        this.activeQueue = null;
+        this.openSession(id);
+        this.requestSessions();
+      },
+      onBack: () => this.screenManager.pop(),
+    });
+    this.screenManager.push(screen);
+    void screen.load();
+  }
+
+  /** End a session, whichever devices have it open, and go back to the queue. */
+  private endSession(view: QuickDrawScreen, id: string): void {
+    void queueApi.end(id).then((reason) => {
+      if (reason) {
+        view.endFailed(reason);
+        return;
+      }
+      this.liveSessions = this.liveSessions.filter((s) => s.id !== id);
+      this.updateQueueCount();
+      if (this.activeQueue === view) {
+        this.screenManager.popToRoot();
+        this.activeQueue = null;
+        this.openQueue();
+      }
+      this.requestSessions();
+    });
   }
 
   /** What the queue and a session's conversation share: data, answers, replies and history. */

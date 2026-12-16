@@ -685,14 +685,31 @@ class TestRoute:
         assert client.delete("/api/sessions/left").json() == {"status": "ended"}
         assert registry.get("left") is None
 
-    def test_a_session_attached_to_a_tab_is_not_ended(self, api_client, temp_dir: Path):
+    def test_ending_a_session_closes_the_tabs_attached_to_it(self, api_client, temp_dir: Path):
+        """The phone ends sessions the desktop has open. A tab left on an
+        ended session would make it again under the same id on its next
+        reconnect, so each attached tab is told to close."""
         client, registry = api_client
         session = PTYSession(id="live", project_path=temp_dir)
         session.add_terminal(SessionKey.CLAUDE, make_pty())
-        session.connected_clients.add(object())
+
+        class Tab:
+            def __init__(self) -> None:
+                self.sent: list[dict] = []
+
+            async def send_json(self, frame: dict) -> None:
+                self.sent.append(frame)
+
+        class DeadTab:
+            async def send_json(self, frame: dict) -> None:
+                raise RuntimeError("socket closed")
+
+        tab = Tab()
+        session.connected_clients.update({tab, DeadTab()})
         registry._sessions["live"] = session
-        assert client.delete("/api/sessions/live").status_code == 409
-        assert registry.get("live") is session
+        assert client.delete("/api/sessions/live").json() == {"status": "ended"}
+        assert registry.get("live") is None
+        assert tab.sent == [{"type": "session-ended", "sessionId": "live"}]
 
     def test_ending_an_unknown_session_is_404(self, api_client):
         client, _ = api_client

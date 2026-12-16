@@ -291,6 +291,12 @@ export interface SessionContextMessage extends BaseMessage {
   context: import("./tabs/context-strip").SessionContext | null;
 }
 
+/** The session was ended from another device; a tab on it closes. */
+export interface SessionEndedMessage extends BaseMessage {
+  type: "session-ended";
+  sessionId: string;
+}
+
 /** The agent in a session is waiting for the user, finished, or working again. */
 export interface SessionAttentionMessage extends BaseMessage {
   type: "session-attention";

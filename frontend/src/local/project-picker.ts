@@ -128,11 +128,20 @@ function el<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
-function rememberedAgent(): string | null {
+/** The agent picked for the last new tab, on any screen that starts one. */
+export function rememberedAgent(): string | null {
   try {
     return localStorage.getItem(AGENT_STORAGE_KEY);
   } catch {
     return null;
+  }
+}
+
+export function rememberAgent(agent: string | null): void {
+  try {
+    if (agent) localStorage.setItem(AGENT_STORAGE_KEY, agent);
+  } catch {
+    // Not remembered for next time; the choice still applies to this tab.
   }
 }
 
@@ -666,11 +675,7 @@ export class ProjectPicker {
 
   private setAgent(agent: string | null): void {
     this.agent = agent;
-    try {
-      if (agent) localStorage.setItem(AGENT_STORAGE_KEY, agent);
-    } catch {
-      // Not remembered for next time; the choice still applies to this tab.
-    }
+    rememberAgent(agent);
     this.render();
   }
 

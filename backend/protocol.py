@@ -46,6 +46,7 @@ class MessageType:
     GROUP_CHANGED = "group-changed"  # The session moved tab group: { type, sessionId, group: str | None }
     SESSION_CONTEXT = "session-context"  # Working tree of the session's project: { type, sessionId, context: {branch,uncommitted,unpushed,handoff}|None }
     SESSION_PR = "session-pr"  # Pull request of the session's branch: { type, sessionId, pr: {number,title,url,draft,checks,review,conflicts}|None }
+    SESSION_ENDED = "session-ended"  # The session was ended elsewhere; the tab should close: { type, sessionId }
     SESSION_ATTENTION = "session-attention"  # Agent needs the user: { type, sessionId, attention: "input"|"idle"|None, message? }
     FILE_LIST = "file-list"  # Flat file list: { type, root, files: list[str], truncated: bool }
     FILE_DIFF = "file-diff"  # Diff of one file: { type, path, diff, untracked, error? }

@@ -141,6 +141,8 @@ export interface CommandMenuCallbacks {
   onTheme: () => void;
   /** Close this tab; the session keeps running on the backend. */
   onDetach: () => void;
+  /** Pick a project and start a session in it. */
+  onNewSession: () => void;
   /** Current push-notification state, for the [notify] entry. */
   getPushState: () => string;
   onTogglePush: () => void;
@@ -215,13 +217,7 @@ export class CommandMenu implements MobileScreen {
     this.optionEls = [];
     this.actions = [];
 
-    // Header names the session this menu belongs to.
-    const header = document.createElement("div");
-    header.className = "mobile-screen-header";
-    const active = this.callbacks.getTabs().find((t) => t.isActive);
-    header.textContent = `[ ${active?.name ?? "cade"} ]`;
-    this.element.appendChild(header);
-
+    // No header: the session strip above already names the session.
     const body = document.createElement("div");
     body.className = "mobile-screen-body";
     const list = document.createElement("div");
@@ -247,6 +243,7 @@ export class CommandMenu implements MobileScreen {
 
     this.addSection(list, "sessions");
     this.addOption(list, "[queue]", this.callbacks.getQueueSummary(), () => this.callbacks.onQueue());
+    this.addOption(list, "[new]", "start a session", () => this.callbacks.onNewSession());
     // Under their workspaces, when there are any: this list is the phone's
     // way from one workspace to another, so it shows where each session is.
     const sessions = menuSessions(this.callbacks.getTabs(), this.callbacks.getLiveSessions());

@@ -32,6 +32,7 @@ import type {
   PongMessage,
   PtySizeMessage,
   SessionAttentionMessage,
+  SessionEndedMessage,
   SessionPrMessage,
   SessionContextMessage,
   GroupChangedMessage,
@@ -119,6 +120,7 @@ interface WebSocketEvents {
   pong: PongMessage;
   "session-list": SessionListMessage;
   "session-attention": SessionAttentionMessage;
+  "session-ended": SessionEndedMessage;
   "session-pr": SessionPrMessage;
   "session-context": SessionContextMessage;
   "group-changed": GroupChangedMessage;

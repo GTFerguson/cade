@@ -79,9 +79,9 @@ A session outlives a dropped connection on purpose: a page reload, an in-place u
 | Connection drops, page reloads, backend upgrades in place | Keeps running |
 | The user closes the tab (`close-session` message) | Ends, unless another client is still attached |
 | The phone's `[detach]` | Keeps running; leaving a session up to return to it is what detach is for |
-| `DELETE /api/sessions/{id}` | Ends a session nothing is attached to; refused with 409 for one that is attached |
+| `DELETE /api/sessions/{id}` (the phone's `[end]`) | Ends, whatever is attached; every attached tab is sent `session-ended` and closes |
 
-`ConnectionHandler._handle_close_session` (`backend/websocket.py`) removes the session from the registry only when the closing client is the last one attached. The `DELETE` route is for sessions already running with no tab, which the project picker lists (see [[project-picker]]).
+`ConnectionHandler._handle_close_session` (`backend/websocket.py`) removes the session from the registry only when the closing client is the last one attached. The `DELETE` route ends a session from a device that may have no tab on it: the phone's `[end]`, usually on a session the desktop has open. It used to refuse an attached session with 409, which made it useless for that. Before removing the session it sends `session-ended` to every attached client, and the frontend closes that tab (`main.ts`) without sending its own `close-session`. The notice is what makes the end stick: a tab left open would reconnect, and a reconnect under the same id makes the session again and restarts its agent.
 
 ## Liveness
 
