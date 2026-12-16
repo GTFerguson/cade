@@ -206,6 +206,12 @@ def prepare_cli_orchestrator_env(
             adapter.display_name,
             exc,
         )
+    from backend.terminal.cli_agent_adapters import ensure_codex_notify
+
+    try:
+        ensure_codex_notify()
+    except OSError as exc:
+        logger.warning("Could not set Codex's notify command: %s", exc)
 
     env = {"CADE_CLI_MCP_CONFIG": str(path)}
     if session_id:

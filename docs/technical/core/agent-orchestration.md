@@ -136,7 +136,7 @@ The vendor-specific parts of `cade-resume.sh` come from a per-CLI **adapter** (`
 
 - **Claude Code** is passed `--mcp-config <path>` on the command line.
 - **Cursor** has the servers merged into the project's `.cursor/mcp.json` and is launched with `--approve-mcps`. They are removed on session teardown.
-- **Codex** gets no servers. It reads them only from `~/.codex/config.toml`, which every Codex thread on the machine shares, so servers written there are started by all of them, in a CADE tab or not. CADE writes only a `notify` command into that file, which is how a Codex tab reports a finished turn (see [[remote-sessions#Attention]]), and clears any servers an earlier build wrote.
+- **Codex** gets no servers. It reads them only from `~/.codex/config.toml`, which every Codex thread on the machine shares, so servers written there are started by all of them, in a CADE tab or not. CADE writes only a `notify` command into that file, which is how a Codex tab reports a finished turn (see [[remote-sessions#Attention]]). It writes it for every session and at startup, and never removes it, because every Codex on the machine reports through it. It also clears any servers an earlier build wrote.
 
 The same wrapper also drives handoff resume-on-exit: when the agent exits in a TTY, it relaunches **seeded** with `Read <brief> and resume…`.
 

@@ -266,6 +266,20 @@ def _auto_setup_hook(config: Config) -> None:
         logger.debug("Auto hook setup skipped: %s", e)
 
 
+def _install_codex_notify() -> None:
+    """Make sure Codex reports finished turns, whichever agent CADE launches.
+
+    Runs every startup, separately from the Claude Code hook setup, which is
+    skipped when the configured agent has no hooks.
+    """
+    from backend.terminal.cli_agent_adapters import ensure_codex_notify
+
+    try:
+        ensure_codex_notify()
+    except OSError as e:
+        logger.warning("Could not set Codex's notify command: %s", e)
+
+
 def _install_resume_script(config: Config) -> None:
     """Write the CLI-agent handoff resume wrapper to ~/.cade/shell/.
 
@@ -320,6 +334,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         files = await loop.run_in_executor(None, _write_discovery_files, config)
         await loop.run_in_executor(None, _serve_on_tailnet, config)
         await loop.run_in_executor(None, _auto_setup_hook, config)
+        await loop.run_in_executor(None, _install_codex_notify)
         await loop.run_in_executor(None, _install_resume_script, config)
         return files
 

@@ -130,6 +130,30 @@ def test_a_codex_tab_gets_its_notify_and_no_servers(
     assert "mcp_servers" not in written
 
 
+def test_a_claude_tab_also_restores_the_codex_notify(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """A tab launched as Claude Code may have Codex started in it by hand,
+    and the tab's agent never says so; the notify must be there anyway."""
+    from backend.config import CliAgent
+
+    codex_config = tmp_path / "codex" / "config.toml"
+    codex_config.parent.mkdir()
+    monkeypatch.setattr("backend.orchestrator.mcp_config.mcp_config_dir", lambda: tmp_path)
+    monkeypatch.setattr(
+        "backend.terminal.cli_agent_adapters._codex_config_path", lambda: codex_config
+    )
+
+    prepare_cli_orchestrator_env(
+        "conn-xyz",
+        backend_port=3000,
+        session_id="sess-1",
+        agent=CliAgent(command="claude", adapter_id="claude-code"),
+    )
+
+    assert "attention.py" in codex_config.read_text()
+
+
 def test_write_mcp_config_offers_only_the_orchestrator(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):

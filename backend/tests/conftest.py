@@ -35,6 +35,14 @@ def _isolate_global_state(monkeypatch: pytest.MonkeyPatch) -> Generator[None, No
 
     monkeypatch.setattr(profiles_mod, "_profiles_file", lambda: None)
 
+    # Session setup writes Codex's notify into the user-level Codex config;
+    # tests point it at a folder that does not exist, so nothing is written.
+    # Tests of that write patch it again with their own path.
+    import backend.terminal.cli_agent_adapters as adapters_mod
+
+    no_codex = Path(tempfile.gettempdir()) / "cade-tests-no-codex" / ".codex" / "config.toml"
+    monkeypatch.setattr(adapters_mod, "_codex_config_path", lambda: no_codex)
+
     import backend.orchestrator.manager as orch_mod
     import backend.permissions.manager as perm_mod
     import core.backend.providers.config as providers_mod

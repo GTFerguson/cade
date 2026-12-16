@@ -558,11 +558,8 @@ def test_owned_path_outside_project_is_ignored(tmp_path):
 
 
 class TestCodexNotify:
-    def test_merge_inserts_notify_above_tables_and_removal_restores(self, temp_dir):
-        from backend.terminal.cli_agent_adapters import (
-            _merge_codex_notify,
-            _remove_codex_notify,
-        )
+    def test_merge_inserts_notify_above_tables(self, temp_dir):
+        from backend.terminal.cli_agent_adapters import _merge_codex_notify
 
         cfg = temp_dir / "config.toml"
         cfg.write_text('model = "o3"\n\n[mcp_servers."x"]\ncommand = "x"\n')
@@ -575,9 +572,54 @@ class TestCodexNotify:
         _merge_codex_notify(cfg, ["python3", "/home/u/.cade/hooks/attention.py"])
         assert cfg.read_text().count("notify = [") == 1
 
-        _remove_codex_notify(cfg)
-        assert "notify" not in cfg.read_text()
-        assert '[mcp_servers."x"]' in cfg.read_text()
+    def test_merge_does_not_rewrite_a_config_that_already_has_it(self, temp_dir):
+        """Codex writes this file itself (approvals, trust); CADE rewriting
+        it on every session start would race those writes for nothing."""
+        import os
+
+        from backend.terminal.cli_agent_adapters import _merge_codex_notify
+
+        cfg = temp_dir / "config.toml"
+        cfg.write_text('model = "o3"\n')
+        _merge_codex_notify(cfg, ["python3", "x.py"])
+        os.utime(cfg, ns=(1_000_000_000, 1_000_000_000))
+        _merge_codex_notify(cfg, ["python3", "x.py"])
+        assert cfg.stat().st_mtime_ns == 1_000_000_000
+
+    def test_closing_a_codex_session_keeps_the_notify_for_the_others(
+        self, temp_dir, monkeypatch
+    ):
+        """The notify line is machine-wide: every Codex thread reads it. On
+        15 Dec 2026 a backend shutdown tore down one Codex tab, deleted the
+        line, and no Codex session reported a finished turn afterwards."""
+        cfg = temp_dir / "config.toml"
+        monkeypatch.setattr(
+            "backend.terminal.cli_agent_adapters._codex_config_path", lambda: cfg
+        )
+        CodexAdapter().install_mcp_config({})
+        CodexAdapter().remove_mcp_config()
+        assert "attention.py" in cfg.read_text()
+
+    def test_ensure_writes_the_notify_where_codex_is_installed(self, temp_dir, monkeypatch):
+        from backend.terminal.cli_agent_adapters import ensure_codex_notify
+
+        cfg = temp_dir / ".codex" / "config.toml"
+        cfg.parent.mkdir()
+        monkeypatch.setattr(
+            "backend.terminal.cli_agent_adapters._codex_config_path", lambda: cfg
+        )
+        ensure_codex_notify()
+        assert "attention.py" in cfg.read_text()
+
+    def test_ensure_leaves_a_machine_without_codex_alone(self, temp_dir, monkeypatch):
+        from backend.terminal.cli_agent_adapters import ensure_codex_notify
+
+        cfg = temp_dir / ".codex" / "config.toml"
+        monkeypatch.setattr(
+            "backend.terminal.cli_agent_adapters._codex_config_path", lambda: cfg
+        )
+        ensure_codex_notify()
+        assert not cfg.parent.exists()
 
     def test_merge_leaves_a_user_notify_alone(self, temp_dir):
         from backend.terminal.cli_agent_adapters import _merge_codex_notify
