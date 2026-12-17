@@ -31,7 +31,7 @@ import { KeybindingManager } from "./input/keybindings";
 import { MobileUI } from "./ui/mobile";
 import { phoneLanding } from "./ui/mobile/landing";
 import { notifyAttention } from "./ui/attention-notify";
-import { sessionTitleFromTerminal, tabDisplayName } from "./tabs/session-title";
+import { tabDisplayName } from "./tabs/session-title";
 import { registerServiceWorker } from "./push";
 import type { AttentionState, LiveSessionInfo } from "./types";
 import { WebSocketClient } from "./platform/websocket";
@@ -674,7 +674,7 @@ class App {
     // An unnamed tab follows the session title the agent sets on its
     // terminal; the backend label follows too, for listings and push.
     context.setOnAgentTitle((raw) => {
-      const changed = this.tabManager.setAgentTitle(tab.id, sessionTitleFromTerminal(raw));
+      const changed = this.tabManager.reportTerminalTitle(tab.id, raw);
       if (changed) {
         changed.ws.sendSetLabel(tabDisplayName(changed), false);
         this.mobileUI?.refresh();
@@ -711,6 +711,11 @@ class App {
 
     tab.ws.on("connected", (message) => {
       this.tabManager.setConnected(tab.id, true);
+      // A saved agent title is kept for a session whose conversation was
+      // reopened, and for one still running, whose terminal will report it
+      // again. A session started from nothing has no claim to it.
+      if (message.reopened) this.tabManager.holdAgentTitle(tab.id);
+      else if (message.sessionRestored === false) this.tabManager.setAgentTitle(tab.id, null);
       // The session decides its group. A backend that predates groups sends
       // none, and the tab then keeps the group it has.
       if (message.group !== undefined) this.adoptGroupFromBackend(tab, message.group);

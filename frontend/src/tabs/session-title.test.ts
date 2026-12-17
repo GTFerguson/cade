@@ -122,6 +122,65 @@ describe("TabManager.setAgentTitle", () => {
   });
 });
 
+describe("a tab's agent title across a restart", () => {
+  const PROMPT = "gary@desk: ~/projects/cade";
+
+  /** A tab named by its agent, saved, and brought back by a new page. */
+  function reopened(): { manager: TabManager; id: string } {
+    localStorage.clear();
+    const before = new TabManager();
+    const tab = before.createTab("/home/me/projects/cade");
+    before.reportTerminalTitle(tab.id, "✳ Light theme work");
+    const manager = new TabManager();
+    void manager.restoreSession();
+    return { manager, id: tab.id };
+  }
+  const nameOf = (m: TabManager, id: string) => tabDisplayName(m.getTabs().find((t) => t.id === id)!);
+
+  it("comes back with the tab", () => {
+    const { manager, id } = reopened();
+    expect(nameOf(manager, id)).toBe("Light theme work");
+  });
+
+  it("is kept through the shell prompt and the agent's bare name when the conversation was reopened", () => {
+    const { manager, id } = reopened();
+    manager.holdAgentTitle(id);
+    manager.reportTerminalTitle(id, PROMPT);
+    manager.reportTerminalTitle(id, "✳ Claude Code");
+    expect(nameOf(manager, id)).toBe("Light theme work");
+  });
+
+  it("gives way to the name the agent sets next", () => {
+    const { manager, id } = reopened();
+    manager.holdAgentTitle(id);
+    manager.reportTerminalTitle(id, "✳ Claude Code");
+    manager.reportTerminalTitle(id, "✳ Dark theme work");
+    expect(nameOf(manager, id)).toBe("Dark theme work");
+  });
+
+  it("is dropped when the reopened agent exits to the shell", () => {
+    const { manager, id } = reopened();
+    manager.holdAgentTitle(id);
+    manager.reportTerminalTitle(id, PROMPT);
+    manager.reportTerminalTitle(id, "✳ Claude Code");
+    manager.reportTerminalTitle(id, PROMPT);
+    expect(nameOf(manager, id)).toBe("cade");
+  });
+
+  it("is dropped by the first shell prompt when nothing was reopened", () => {
+    const { manager, id } = reopened();
+    manager.reportTerminalTitle(id, PROMPT);
+    expect(nameOf(manager, id)).toBe("cade");
+  });
+
+  it("is saved as the agent's title, never as the tab's own name", () => {
+    const { manager, id } = reopened();
+    const tab = manager.getTabs().find((t) => t.id === id)!;
+    expect(tab.name).toBe("cade");
+    expect(tab.customName).toBeUndefined();
+  });
+});
+
 describe("liveSessionName", () => {
   const base = { id: "s1", projectPath: "/p/airplai", label: null as string | null };
 

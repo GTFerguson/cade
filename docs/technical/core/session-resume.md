@@ -69,6 +69,8 @@ The check cannot tell an agent from any other foreground program. A tab in which
 | Claude Code conversation | `claude --resume <transcript file's name>` |
 | Codex thread | `codex resume <thread id>` |
 
+A record that names one conversation but not which agent reported last (a session started by a build that did not note it) is taken to belong to that conversation's agent.
+
 With a plan, the session's agent becomes the one the conversation belongs to, so its environment and MCP wiring match. The agent is started even where the user has asked for idle shells (`auto-start-claude = false`): that setting is about new tabs, and this one had an agent running. A server run with `--no-claude` still starts none.
 
 The new session is then given the old one's conversation fields (`restore_into`). An agent reports its conversation only when it next does something, so without this a tab reopened and closed again untouched would be saved empty.
@@ -76,6 +78,16 @@ The new session is then given the old one's conversation fields (`restore_into`)
 ### The command
 
 Each adapter says how its agent reopens a conversation (`resume_args`, `reopen_command` in `backend/terminal/cli_agent_adapters.py`). `build_launch_command` (`backend/terminal/agent_launch.py`) types `__cade_run_reopened <args>` where it would type `__cade_run`, with the direct command as the fallback when the wrapper script is missing. The wrapper places the arguments ahead of the MCP ones because Codex takes `resume` as a subcommand. Once the agent exits, handoffs are followed as for any other launch.
+
+### The tab's name
+
+A tab the user has not named shows the title its agent sets on the terminal. An agent resuming a conversation sets only its program name until its next turn, so the tab would fall back to the project folder. The browser therefore saves the agent's title with the tab (`TabInfo.agentTitle`), and the backend's `connected` frame says whether the conversation was reopened (`reopened`):
+
+| On connect | The saved title |
+|---|---|
+| `reopened` | Held (`TabManager.holdAgentTitle`) through the shell's prompt and the agent's bare name. It gives way to the next session name the agent sets, or to the shell's prompt once the agent has been seen, which means it exited (`TabManager.reportTerminalTitle`) |
+| Session still running (`sessionRestored`) | Kept; the terminal reports the title again as usual |
+| A new session with nothing reopened | Dropped |
 
 ## Design decisions
 
@@ -101,7 +113,7 @@ Nothing is configurable. `SAVE_INTERVAL` and `CLEANUP_INTERVAL` are constants in
 
 ## Verification
 
-Covered by `backend/tests/test_session_resume.py`, which includes a real shell launching a stand-in agent. Also run against a throwaway backend (its own home folder, a stand-in `claude`) stopped with SIGTERM and started again: the second launch received `--resume` with the saved conversation. Not yet run in the installed desktop app with real Claude Code and Codex sessions.
+Covered by `backend/tests/test_session_resume.py`, which includes a real shell launching a stand-in agent, and by the restart cases in `frontend/src/tabs/session-title.test.ts`. Also run against a throwaway backend (its own home folder, a stand-in `claude`) stopped with SIGTERM and started again: the second launch received `--resume` with the saved conversation. The command itself was run with Claude Code 2.1.351 on a throwaway conversation (`claude --resume <id> --mcp-config <file>` in a terminal) and showed the earlier reply. Not yet run in the installed desktop app, and `codex resume <id>` has been checked against Codex's help text only.
 
 ## See Also
 

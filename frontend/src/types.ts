@@ -439,6 +439,11 @@ export interface ConnectedMessage extends BaseMessage {
   session?: SessionState;
   config?: UserConfig;
   sessionRestored?: boolean;
+  /**
+   * The session was recreated after the backend stopped, with its agent
+   * relaunched on the conversation it had. Absent from an older backend.
+   */
+  reopened?: boolean;
   idleSeconds?: number;
   wslHealthy?: boolean;
   providers?: ProviderInfo[];

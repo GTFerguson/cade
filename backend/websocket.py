@@ -905,6 +905,9 @@ class ConnectionHandler:
             "workingDir": str(self._working_dir),
             "config": self._user_config.to_dict(),
             "sessionRestored": session_restored,
+            # The session was just recreated with its agent relaunched on the
+            # conversation it had, so the tab's name still describes it.
+            "reopened": self._is_new_session and self._resume_plan is not None,
             "idleSeconds": idle_seconds,
             "wslHealthy": wsl_healthy,
             "connectionId": self._connection_id,

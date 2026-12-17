@@ -2,7 +2,7 @@
  * Tab state management with localStorage persistence.
  */
 
-import { isFrozenAgentTitle, sessionTitleFromTerminal, tabDisplayName } from "./session-title";
+import { isFrozenAgentTitle, isShellTitle, sessionTitleFromTerminal, tabDisplayName } from "./session-title";
 import { wrapIndex } from "@core/nav";
 import { toWebSocketUrl } from "@core/platform/url-utils";
 import { WebSocketClient } from "../platform/websocket";
@@ -679,9 +679,45 @@ export class TabManager {
     const before = tabDisplayName(tab);
     if (title === null) delete tab.agentTitle;
     else tab.agentTitle = title;
+    this.saveState();
     if (tabDisplayName(tab) === before) return null;
     this.emit("tabs-changed", this.getTabs());
     return tab;
+  }
+
+  /**
+   * Keep the tab's saved agent title until its relaunched agent says
+   * otherwise. Called when the backend reports that it reopened the agent's
+   * conversation: the title is still the right name for it, but an agent
+   * resuming a conversation shows only its program name until its next turn.
+   */
+  holdAgentTitle(id: string): void {
+    const tab = this.tabs.get(id);
+    if (tab?.agentTitle) tab.titleHeld = "waiting";
+  }
+
+  /**
+   * Take a title the tab's terminal reported. Returns the tab when what it
+   * is called on screen changed.
+   *
+   * A held title outlasts the titles that say nothing: the shell's prompt
+   * before the agent starts, and the agent's bare program name. It gives way
+   * to a session name, or to the shell's prompt once the agent has been
+   * seen, which means the agent has exited.
+   */
+  reportTerminalTitle(id: string, raw: string): TabState | null {
+    const tab = this.tabs.get(id);
+    if (!tab) return null;
+    const title = sessionTitleFromTerminal(raw);
+    if (tab.titleHeld && title === null) {
+      if (!isShellTitle(raw)) {
+        if (raw.trim()) tab.titleHeld = "agent-seen";
+        return null;
+      }
+      if (tab.titleHeld === "waiting") return null;
+    }
+    delete tab.titleHeld;
+    return this.setAgentTitle(id, title);
   }
 
   /**
@@ -808,6 +844,7 @@ export class TabManager {
       if (tab.group) info.group = tab.group;
       if (tab.agent) info.agent = tab.agent;
       if (tab.handoff) info.handoff = tab.handoff;
+      if (tab.agentTitle) info.agentTitle = tab.agentTitle;
       if (tab.isRemote !== undefined) info.isRemote = tab.isRemote;
       if (tab.remoteProfileId !== undefined) info.remoteProfileId = tab.remoteProfileId;
       if (tab.remoteUrl !== undefined) info.remoteUrl = tab.remoteUrl;

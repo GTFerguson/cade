@@ -29,6 +29,12 @@ const PROGRAM_NAMES = new Set([
 // the backend reads the marker the same way (backend/terminal/attention.py).
 const WAITING_MARKER = /^action required\s*(?:$|[^\p{L}\p{N}\s]+\s*)/iu;
 
+/** Whether a terminal title is the shell's own (its prompt, or a path). */
+export function isShellTitle(raw: string): boolean {
+  const trimmed = raw.trim();
+  return SHELL_PROMPT_TITLE.test(trimmed) || PATH_TITLE.test(trimmed);
+}
+
 /**
  * The session name carried by a terminal title, or null when the title is
  * not one (a shell prompt, a path, a bare program name, or empty).

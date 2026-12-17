@@ -411,6 +411,10 @@ async def test_setup_reopens_the_saved_conversation_with_the_agent_that_wrote_it
     assert session.codex_thread_id == "thread-9"
     assert session.conversation_agent == "codex"
     assert session.agent_title == "Fix billing"
+
+    await h._send_connected()
+    connected = h._ws.send_json.call_args_list[-1].args[0]
+    assert connected["reopened"] is True
     assert session.handoff == "docs/plans/handoff/billing.md"
 
 
@@ -440,6 +444,9 @@ async def test_setup_leaves_a_session_that_is_still_running_alone(tmp_path: Path
     assert registry.get_or_create.call_args.kwargs["resume_conversation"] is None
     assert session.transcript_path is None
 
+    await h._send_connected()
+    assert h._ws.send_json.call_args_list[-1].args[0]["reopened"] is False
+
 
 def test_saving_an_unchanged_session_does_not_rewrite_the_file(tmp_path: Path):
     """Sessions are saved every few seconds; most saves change nothing."""
@@ -456,3 +463,16 @@ def test_saving_an_unchanged_session_does_not_rewrite_the_file(tmp_path: Path):
     store.put_all([claude_record(tmp_path, agent_running=False)])
     assert path.stat().st_mtime_ns != marked
     assert SessionStore(tmp_path).get("tab-1").agent_running is False
+
+
+def test_a_record_that_names_one_conversation_but_no_agent_is_still_reopened(tmp_path: Path):
+    """Sessions started by a build that did not note which agent reported last."""
+    record = claude_record(tmp_path, conversation_agent=None)
+
+    assert resume_plan(record, tmp_path) == ResumePlan("claude-code", "0f4c-conversation")
+
+
+def test_a_record_with_both_conversations_and_no_agent_reopens_nothing(tmp_path: Path):
+    record = claude_record(tmp_path, conversation_agent=None, codex_thread_id="thread-9")
+
+    assert resume_plan(record, tmp_path) is None

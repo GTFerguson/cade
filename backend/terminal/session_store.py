@@ -108,6 +108,20 @@ def restore_into(session, record: SessionRecord) -> None:
         session.handoff = record.handoff
 
 
+def _only_conversation(record: SessionRecord) -> str | None:
+    """The agent a record's conversation belongs to when it does not say.
+
+    A session started by a build that did not note which agent reported
+    last still names its conversation; with one kind on record there is no
+    doubt whose it is. With both, nothing says which was in use.
+    """
+    if record.transcript_path and not record.codex_thread_id:
+        return "claude-code"
+    if record.codex_thread_id and not record.transcript_path:
+        return "codex"
+    return None
+
+
 def resume_plan(record: SessionRecord | None, project_path: Path) -> ResumePlan | None:
     """The conversation to reopen for a session being recreated, if any.
 
@@ -120,13 +134,14 @@ def resume_plan(record: SessionRecord | None, project_path: Path) -> ResumePlan 
         return None
     if Path(record.project_path) != project_path:
         return None
-    if record.conversation_agent == "codex" and record.codex_thread_id:
+    agent = record.conversation_agent or _only_conversation(record)
+    if agent == "codex" and record.codex_thread_id:
         from backend.terminal.transcript import find_codex_rollout
 
         if find_codex_rollout(record.codex_thread_id) is None:
             return None
         return ResumePlan("codex", record.codex_thread_id)
-    if record.conversation_agent == "claude-code" and record.transcript_path:
+    if agent == "claude-code" and record.transcript_path:
         transcript = Path(record.transcript_path)
         if not transcript.is_file():
             return None

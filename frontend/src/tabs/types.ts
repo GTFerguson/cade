@@ -22,8 +22,9 @@ export interface TabInfo {
   customName?: boolean;
   /**
    * Session name the agent set as its terminal title. Shown while the user
-   * has not named the tab. Runtime only: the terminal reports it again when
-   * a session is re-attached, so it is not saved.
+   * has not named the tab. Saved so a tab reads the same when it comes back;
+   * whether it is still true of the session is settled when the tab
+   * connects (see TabManager.holdAgentTitle).
    */
   agentTitle?: string;
   /**
@@ -68,6 +69,12 @@ export interface TabState extends TabInfo {
   context: ProjectContext | null;
   isConnected: boolean;
   tunnelPid?: number;
+  /**
+   * Set while `agentTitle` is one carried over from before the backend
+   * stopped: "waiting" until the relaunched agent has set a title of its
+   * own, "agent-seen" after that.
+   */
+  titleHeld?: "waiting" | "agent-seen";
 }
 
 /**
