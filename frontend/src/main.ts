@@ -49,6 +49,7 @@ import { attachOptionLabel } from "./ui/splash-attach";
 import { ProjectContextImpl, TabBar, TabManager } from "./tabs";
 import { hasConnectedProfileTab } from "./tabs/tab-manager";
 import type { TabState } from "./tabs";
+import type { TabInfo } from "./tabs/types";
 import type { LaunchPreset } from "./types";
 import { SessionKey } from "@core/platform/protocol";
 import { openExternal, pickProjectFolder, getUserHomePath } from "@core/platform/tauri-bridge";
@@ -680,6 +681,10 @@ class App {
         this.mobileUI?.refresh();
       }
     });
+
+    // What the tab shows is saved with it and put back when it returns.
+    if (tab.view) context.restoreView(tab.view);
+    context.setOnViewChange((view) => this.tabManager.setView(tab.id, view));
 
     // Plans pane → spawn a primed tab (CLI or enhanced chat).
     context.setOnLaunchPlan((relPath, kind) =>
@@ -1511,7 +1516,18 @@ class App {
 
       // Replace dead remote tabs with properly-connected ones
       // (createRemoteTab starts the SSH tunnel and passes the stored auth token)
+      const activeBefore = this.tabManager.getActiveTabId();
       for (const { tab, profile } of remoteReplacements) {
+        const saved: TabInfo = {
+          id: tab.id,
+          projectPath: tab.projectPath,
+          name: tab.name,
+          ...(tab.customName && { customName: true }),
+          ...(tab.agent && { agent: tab.agent }),
+          ...(tab.handoff && { handoff: tab.handoff }),
+          ...(tab.agentTitle && { agentTitle: tab.agentTitle }),
+          ...(tab.view && { view: tab.view }),
+        };
         tab.ws.disconnect();
         await this.tabManager.closeTab(tab.id);
         try {
@@ -1523,8 +1539,10 @@ class App {
             const sorted = [...projects].sort((a, b) => (b.lastUsed ?? 0) - (a.lastUsed ?? 0));
             resumePath = sorted[0]?.path ?? profile.defaultPath ?? undefined;
           }
-          const newTab = await this.tabManager.createRemoteTab(profile, resumePath, tab.group);
-          this.tabManager.switchTab(newTab.id);
+          const newTab = await this.tabManager.createRemoteTab(profile, resumePath, tab.group, saved);
+          // Only the tab that was in front comes back in front; switching
+          // to each as it reconnects left the last remote tab showing.
+          if (saved.id === activeBefore) this.tabManager.switchTab(newTab.id);
         } catch (error) {
           console.error("Failed to reconnect remote tab:", error);
         }

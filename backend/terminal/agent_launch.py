@@ -338,15 +338,19 @@ def build_launch_command(
     blank terminal. Without it, the agent is launched directly and exiting it
     just returns to the shell.
 
-    ``resume_conversation`` is the id of a conversation the agent already has;
-    it reopens that one and ``initial_prompt`` is not used. An agent with no
-    way to reopen a conversation starts as usual.
+    ``resume_conversation`` is the id of a conversation the agent already has,
+    which it opens in place of a new one. ``initial_prompt`` then goes into
+    that conversation, which is wanted for one made empty ahead of the launch
+    and not for one being picked up again: the caller leaves it out there. An
+    agent with no way to open a conversation by id starts as usual.
     """
     adapter = adapter_from_descriptor(agent)
     reopen = adapter.resume_args(resume_conversation) if resume_conversation else None
     if reopen:
+        if initial_prompt:
+            reopen = [*reopen, initial_prompt]
         args = " ".join(shlex.quote(a) for a in reopen)
-        direct = adapter.reopen_command(resume_conversation, mcp_config_path)
+        direct = adapter.reopen_command(resume_conversation, mcp_config_path, initial_prompt)
         run = f"__cade_run_reopened {args}"
         probe = "__cade_run_reopened"
     else:

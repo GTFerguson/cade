@@ -38,7 +38,7 @@ export class RightPaneManager implements Component, PaneKeyHandler {
   private dashboardContainer: HTMLElement;
   private memoryContainer: HTMLElement;
   private plansContainer: HTMLElement;
-  private onModeChangeCallback: (() => void) | null = null;
+  private modeChangeCallbacks: Array<() => void> = [];
   private onAgentSelectCallback: ((agentId: string) => void) | null = null;
   private memoryLookup: MemoryPresenceLookup | null = null;
   private onShowMemoryForFileCallback: ((path: string) => void) | null = null;
@@ -132,7 +132,7 @@ export class RightPaneManager implements Component, PaneKeyHandler {
       this.agentPane?.render();
     }
 
-    this.onModeChangeCallback?.();
+    for (const callback of this.modeChangeCallbacks) callback();
   }
 
 
@@ -152,7 +152,7 @@ export class RightPaneManager implements Component, PaneKeyHandler {
    * Register callback for mode changes (for session persistence).
    */
   onModeChange(callback: () => void): void {
-    this.onModeChangeCallback = callback;
+    this.modeChangeCallbacks.push(callback);
   }
 
   /**
@@ -278,7 +278,7 @@ export class RightPaneManager implements Component, PaneKeyHandler {
       this.neovimPane!.fit();
       this.neovimPane!.spawnForFile(filePath);
     });
-    this.onModeChangeCallback?.();
+    for (const callback of this.modeChangeCallbacks) callback();
   }
 
 

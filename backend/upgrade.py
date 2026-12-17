@@ -245,6 +245,7 @@ class SessionHandoff:
     agent_title: str | None = None
     conversation_agent: str | None = None
     handoff: str | None = None
+    cursor_chat_id: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -266,6 +267,7 @@ class SessionHandoff:
             "agent_title": self.agent_title,
             "conversation_agent": self.conversation_agent,
             "handoff": self.handoff,
+            "cursor_chat_id": self.cursor_chat_id,
             "terminals": [t.to_dict() for t in self.terminals],
         }
 
@@ -290,6 +292,7 @@ class SessionHandoff:
             agent_title=d.get("agent_title"),
             conversation_agent=d.get("conversation_agent"),
             handoff=d.get("handoff"),
+            cursor_chat_id=d.get("cursor_chat_id"),
             terminals=[TerminalHandoff.from_dict(t) for t in d.get("terminals", [])],
         )
 
@@ -381,6 +384,7 @@ async def export_sessions(registry: SessionRegistry) -> list[SessionHandoff]:
             agent_title=session.agent_title,
             conversation_agent=session.conversation_agent,
             handoff=session.handoff,
+            cursor_chat_id=session.cursor_chat_id,
         )
         for key, terminal in session.terminals.items():
             descriptor = terminal.pty.handoff_descriptor()
@@ -437,6 +441,7 @@ def import_sessions(manifest: Manifest, registry: SessionRegistry) -> int:
             agent_title=item.agent_title,
             conversation_agent=item.conversation_agent,
             handoff=item.handoff,
+            cursor_chat_id=item.cursor_chat_id,
         )
         for term in item.terminals:
             if not _fd_is_open(term.master_fd):

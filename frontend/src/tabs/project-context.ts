@@ -27,6 +27,7 @@ import { openExternal } from "@core/platform/tauri-bridge";
 import type { ConnectedMessage, PtyExitedMessage, SessionState } from "../types";
 import type { WebSocketClient } from "../platform/websocket";
 import type { ProjectContext as IProjectContext } from "./types";
+import { viewToSave, type TabView } from "./tab-view";
 
 const PANE_ORDER: PaneType[] = ["file-tree", "terminal", "viewer"];
 
@@ -54,6 +55,9 @@ export class ProjectContextImpl implements IProjectContext {
   private dashboardFullPane: import("../dashboard").DashboardPane | null = null;
   // Set by main.ts so the Plans pane can spawn a primed tab (CLI or chat).
   private onAgentTitleCb: ((title: string) => void) | null = null;
+  private onViewChangeCb: ((view: TabView) => void) | null = null;
+  // Parts of a saved view not yet put back (see restoreView).
+  private pendingView: TabView = {};
   private onLaunchPlanCb: ((relPath: string, kind: "cli" | "chat") => void) | null = null;
   private boundHandlers = {
     startupStatus: (_msg: any) => {
@@ -108,6 +112,7 @@ export class ProjectContextImpl implements IProjectContext {
         this.restoreSession(this.pendingSession);
         this.pendingSession = null;
       }
+      this.applyPendingView(false);
     },
     disconnected: () => {
       console.log(`[${this.name}] Disconnected from server`);
@@ -212,6 +217,7 @@ export class ProjectContextImpl implements IProjectContext {
     this.ws.on("session-pr", (msg) => this.contextStrip?.setPullRequest(msg.pr));
     this.ws.on("session-context", (msg) => this.contextStrip?.setContext(msg.context));
     this.terminalManager.setOnAgentTitle((title) => this.onAgentTitleCb?.(title));
+    this.terminalManager.onTerminalSwitch(() => this.reportView());
     this.terminalManager.initialize();
 
     // Create agent manager for worker agent terminals
@@ -465,6 +471,7 @@ export class ProjectContextImpl implements IProjectContext {
       this.rightPane?.editFileInNeovim(path);
     });
 
+    this.rightPane.onModeChange(() => this.reportView());
     this.rightPane.onModeChange(() => {
       this.scheduleSave();
     });
@@ -507,6 +514,7 @@ export class ProjectContextImpl implements IProjectContext {
     this.ws.on("dashboard-config", (msg) => {
       this.rightPane?.getDashboardPane()?.setConfig(msg.config);
       this.dashboardFullPane?.setConfig(msg.config);
+      this.applyPendingView(true);
     });
     this.ws.on("dashboard-data", (msg) => {
       this.rightPane?.getDashboardPane()?.setData(msg.sources);
@@ -743,6 +751,57 @@ export class ProjectContextImpl implements IProjectContext {
       this.layout?.syncProportions();
       window.dispatchEvent(new Event("resize"));
     }
+    this.reportView();
+  }
+
+  /**
+   * Put back what the tab was showing when it was saved.
+   *
+   * Nothing is ready when this is called, so the view is applied in two
+   * steps: the terminal and the plans pane once the project has loaded, the
+   * dashboard only when its config arrives, since a project whose dashboard
+   * has gone would otherwise open on an empty one.
+   */
+  restoreView(view: TabView): void {
+    this.pendingView = { ...view };
+  }
+
+  setOnViewChange(cb: (view: TabView) => void): void {
+    this.onViewChangeCb = cb;
+  }
+
+  private applyPendingView(dashboardReady: boolean): void {
+    const pending = this.pendingView;
+    if (pending.terminal) {
+      delete pending.terminal;
+      this.terminalManager?.switchTo(SessionKey.MANUAL);
+    }
+    if (pending.rightPane === "plans") {
+      delete pending.rightPane;
+      this.rightPane?.setMode("plans");
+    }
+    if (!dashboardReady) return;
+    if (pending.rightPane === "dashboard") {
+      delete pending.rightPane;
+      this.rightPane?.setMode("dashboard");
+    }
+    if (pending.viewMode) {
+      delete pending.viewMode;
+      this.setViewMode("dashboard");
+    }
+  }
+
+  private reportView(): void {
+    this.onViewChangeCb?.(
+      viewToSave(
+        {
+          viewMode: this.viewMode,
+          terminal: this.terminalManager?.getActiveTerminal() ?? "",
+          rightPane: this.rightPane?.getMode() ?? "",
+        },
+        this.pendingView,
+      ),
+    );
   }
 
   /**

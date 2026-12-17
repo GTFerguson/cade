@@ -599,6 +599,8 @@ UI state is persisted per-project in `.cade/session.json`. This allows layout an
 3. State changes trigger debounced save (500ms)
 4. On `beforeunload`, session is saved immediately
 
+What a single tab was showing (the dashboard view, the second terminal, the right pane's plans or dashboard mode) and the name its agent gave it are kept with the tab in `localStorage`, not in this file, because several tabs can be open on one project. See [[session-resume#What the tab was showing]].
+
 **Storage Location:**
 
 - File: `<project>/.cade/session.json`

@@ -87,6 +87,7 @@ export class TerminalManager implements Component {
 
   private onAgentTitle: ((title: string) => void) | null = null;
   private modeListeners = new Set<(mode: TerminalMode) => void>();
+  private terminalSwitchListeners = new Set<() => void>();
 
   /** Hear about the window title the agent's terminal sets. */
   setOnAgentTitle(cb: (title: string) => void): void {
@@ -429,6 +430,12 @@ export class TerminalManager implements Component {
     }
 
     this.updateStatusIndicator();
+    for (const listener of this.terminalSwitchListeners) listener();
+  }
+
+  /** Called after the pane switches between the agent's terminal and the second one. */
+  onTerminalSwitch(listener: () => void): void {
+    this.terminalSwitchListeners.add(listener);
   }
 
   /**

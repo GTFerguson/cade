@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import tempfile
 import time
 from dataclasses import asdict, dataclass, fields
@@ -28,6 +29,9 @@ STORE_FILE_NAME = "sessions.json"
 # A record nobody has reopened in this long is dropped: its tab is gone from
 # every browser that could ask for it, and the file should not grow for ever.
 RETENTION_SECONDS = 30 * 24 * 3600
+SCROLLBACK_DIR_NAME = "scrollback"
+# Session ids and terminal keys become file names.
+_SAFE_NAME = re.compile(r"[A-Za-z0-9_-]{1,80}")
 # How stale a record's time may get while nothing else about it changes.
 REFRESH_SECONDS = 24 * 3600
 
@@ -45,6 +49,11 @@ class SessionRecord:
     handoff: str | None = None
     transcript_path: str | None = None
     codex_thread_id: str | None = None
+    # The chat CADE created for a Cursor session when it launched it.
+    cursor_chat_id: str | None = None
+    # Folder each terminal's shell was in, by session key. An agent started
+    # from a subfolder or a worktree is relaunched from there.
+    cwds: dict[str, str] | None = None
     # Adapter id of the agent whose conversation was heard from last. A tab
     # opened as one agent can have had the other started in it by hand.
     conversation_agent: str | None = None
@@ -75,6 +84,11 @@ class ResumePlan:
 
 
 def record_for(session, agent_running: bool | None) -> SessionRecord:
+    cwds = {}
+    for key, terminal in session.terminals.items():
+        cwd = terminal.pty.shell_cwd()
+        if isinstance(cwd, str) and cwd:
+            cwds[key] = cwd
     return SessionRecord(
         id=session.id,
         project_path=str(session.project_path),
@@ -86,6 +100,8 @@ def record_for(session, agent_running: bool | None) -> SessionRecord:
         handoff=session.handoff,
         transcript_path=session.transcript_path,
         codex_thread_id=session.codex_thread_id,
+        cursor_chat_id=session.cursor_chat_id,
+        cwds=cwds or None,
         conversation_agent=session.conversation_agent,
         agent_running=agent_running,
         updated_at=time.time(),
@@ -101,7 +117,12 @@ def restore_into(session, record: SessionRecord) -> None:
     """
     session.transcript_path = record.transcript_path
     session.codex_thread_id = record.codex_thread_id
-    session.conversation_agent = record.conversation_agent
+    if session.cursor_chat_id is None:
+        session.cursor_chat_id = record.cursor_chat_id
+    if session.conversation_agent is None:
+        session.conversation_agent = record.conversation_agent
+    session.saved_cwds = dict(record.cwds or {})
+    session.restore_scrollback = True
     if session.agent_title is None:
         session.agent_title = record.agent_title
     if session.handoff is None:
@@ -146,7 +167,92 @@ def resume_plan(record: SessionRecord | None, project_path: Path) -> ResumePlan 
         if not transcript.is_file():
             return None
         return ResumePlan("claude-code", transcript.stem)
+    if agent == "cursor" and record.cursor_chat_id:
+        return ResumePlan("cursor", record.cursor_chat_id)
     return None
+
+
+def start_dir(record: SessionRecord | None, session_key: str, fallback: Path) -> Path:
+    """Where a recreated terminal's shell starts: where the old one was."""
+    saved = (record.cwds or {}).get(session_key) if record else None
+    if saved and Path(saved).is_dir():
+        return Path(saved)
+    return fallback
+
+
+# Left in a terminal by whatever ran last and would outlive it on replay:
+# the alternate screen, colours, a scroll region, a hidden cursor, mouse
+# reporting and bracketed paste.
+_RESET_AFTER_REPLAY = (
+    "\x1b[?1049l\x1b[0m\x1b[r\x1b[?25h"
+    "\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l"
+)
+RESTORED_MARKER = "restored from before CADE stopped"
+
+# Titles in old output would rename the tab after a session that has ended.
+_TITLE_SEQUENCE = re.compile(r"\x1b\][012];[^\x07\x1b]*(?:\x07|\x1b\\)")
+
+
+def replay_text(saved: str) -> str:
+    """Saved output as it is written into a new terminal, closed off cleanly."""
+    return (
+        f"{saved}{_RESET_AFTER_REPLAY}\r\n"
+        f"\x1b[2m── {RESTORED_MARKER} ──\x1b[0m\r\n"
+    )
+
+
+class ScrollbackStore:
+    """What each terminal had on screen, one file per terminal.
+
+    Kept apart from the records: it is large, changes constantly, and is
+    only wanted when a terminal comes back as a plain shell. An agent that
+    is relaunched redraws its own conversation.
+    """
+
+    def __init__(self, directory: Path) -> None:
+        self._dir = directory
+
+    def _file(self, session_id: str, session_key: str) -> Path | None:
+        if not _SAFE_NAME.fullmatch(session_id) or not _SAFE_NAME.fullmatch(session_key):
+            return None
+        return self._dir / f"{session_id}.{session_key}.txt"
+
+    def save(self, session_id: str, session_key: str, text: str) -> None:
+        path = self._file(session_id, session_key)
+        if path is None:
+            return
+        self._dir.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=self._dir, prefix=".scrollback-")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8", errors="replace") as f:
+                f.write(_TITLE_SEQUENCE.sub("", text))
+            os.replace(tmp, path)
+        except BaseException:
+            Path(tmp).unlink(missing_ok=True)
+            raise
+
+    def load(self, session_id: str, session_key: str) -> str | None:
+        path = self._file(session_id, session_key)
+        if path is None:
+            return None
+        try:
+            return path.read_text(encoding="utf-8", errors="replace") or None
+        except OSError:
+            return None
+
+    def forget(self, session_id: str) -> None:
+        if not _SAFE_NAME.fullmatch(session_id) or not self._dir.is_dir():
+            return
+        for path in self._dir.glob(f"{session_id}.*.txt"):
+            path.unlink(missing_ok=True)
+
+    def prune(self, keep: set[str]) -> None:
+        """Remove files whose session no longer has a record."""
+        if not self._dir.is_dir():
+            return
+        for path in self._dir.glob("*.txt"):
+            if path.name.split(".", 1)[0] not in keep:
+                path.unlink(missing_ok=True)
 
 
 def _same_but_for_time(old: SessionRecord | None, new: SessionRecord) -> bool:
@@ -166,6 +272,7 @@ class SessionStore:
     def __init__(self, cade_dir: Path) -> None:
         self._path = cade_dir / STORE_FILE_NAME
         self._records: dict[str, SessionRecord] | None = None
+        self.scrollback = ScrollbackStore(cade_dir / SCROLLBACK_DIR_NAME)
 
     def _load(self) -> dict[str, SessionRecord]:
         if self._records is not None:
@@ -184,6 +291,7 @@ class SessionStore:
             if record is not None and record.updated_at >= cutoff:
                 records[record.id] = record
         self._records = records
+        self.scrollback.prune(set(records))
         return records
 
     def _save(self) -> None:
@@ -224,6 +332,7 @@ class SessionStore:
     def forget(self, session_id: str) -> None:
         if self._load().pop(session_id, None) is not None:
             self._save()
+        self.scrollback.forget(session_id)
 
 
 _store: SessionStore | None = None

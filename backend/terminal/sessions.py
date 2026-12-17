@@ -26,6 +26,8 @@ from backend.models import TerminalSize
 if TYPE_CHECKING:
     from fastapi import WebSocket
 
+    from backend.terminal.session_store import SessionRecord
+
 logger = logging.getLogger(__name__)
 
 # Seconds between sweeps for dead and abandoned sessions.
@@ -33,6 +35,10 @@ CLEANUP_INTERVAL = 60
 # Seconds between saves of what each session is doing. A backend killed
 # without warning leaves a record at most this old.
 SAVE_INTERVAL = 15
+# Seconds between saves of a terminal's output while the backend runs. It is
+# up to half a megabyte a terminal and changes constantly, so it is written
+# far less often than the record; a clean stop always writes it.
+SCROLLBACK_SAVE_INTERVAL = 300
 
 # Maximum scrollback buffer size (~512KB)
 MAX_SCROLLBACK_SIZE = 512 * 1024
@@ -122,6 +128,9 @@ class TerminalState:
     pty: PTYManager
     scrollback: deque[tuple[int, str]] = field(default_factory=deque)
     scrollback_size: int = 0
+    # What of the output has been written to disk for reopening, and when.
+    saved_seq: int = 0
+    saved_at: float = 0.0
     output_task: asyncio.Task | None = field(default=None, repr=False)
     subscribers: set[OutputSubscriber] = field(default_factory=set, repr=False)
     last_seq: int = 0
@@ -288,6 +297,13 @@ class PTYSession:
     # Adapter id of the agent that reported its conversation last, which is
     # the one to reopen when the session is recreated (see session_store.py).
     conversation_agent: str | None = None
+    # The chat CADE created when it launched Cursor in this session.
+    cursor_chat_id: str | None = None
+    # Set on a session recreated from a saved record: where its terminals'
+    # shells were, and that their old output is to be shown again. Read when
+    # the second terminal is made, which can be long after the first.
+    saved_cwds: dict[str, str] = field(default_factory=dict)
+    restore_scrollback: bool = False
     attention_at: float = 0.0
     # Summary of the open pull request for the branch checked out in the
     # project, or None (see backend/pull_requests.py).
@@ -464,7 +480,7 @@ class SessionRegistry:
 
         # Before anything is closed: once a shell is gone nothing can say
         # whether an agent was running in it.
-        self.save_sessions()
+        self.save_sessions(final=True)
 
         async with self._lock:
             for session in list(self._sessions.values()):
@@ -473,15 +489,17 @@ class SessionRegistry:
 
         logger.info("Session registry stopped")
 
-    def save_sessions(self) -> None:
+    def save_sessions(self, final: bool = False) -> None:
         """Record what every session is doing, so each can be reopened later.
 
-        Called as the backend stops, and again at intervals and whenever an
-        agent names its conversation so that a backend killed outright still
-        leaves something recent.
+        Called as the backend stops (`final`), and again at intervals and
+        whenever an agent names its conversation so that a backend killed
+        outright still leaves something recent.
         """
         from backend.terminal.session_store import get_session_store, record_for
 
+        store = get_session_store()
+        now = time.time()
         records = []
         for session in self._sessions.values():
             terminal = session.get_terminal(SessionKey.CLAUDE)
@@ -494,9 +512,27 @@ class SessionRegistry:
                 running = False
             records.append(record_for(session, running))
         try:
-            get_session_store().put_all(records)
+            store.put_all(records)
         except OSError as e:
             logger.warning("Could not save sessions: %s", e)
+        # Output after the records: loading the store clears output files
+        # that have no record, which a session saved for the first time
+        # would otherwise be.
+        for session in self._sessions.values():
+            if not session.id:
+                continue
+            for key, state in session.terminals.items():
+                if state.last_seq == state.saved_seq:
+                    continue
+                if not final and now - state.saved_at < SCROLLBACK_SAVE_INTERVAL:
+                    continue
+                try:
+                    store.scrollback.save(session.id, key, state.get_scrollback())
+                except OSError as e:
+                    logger.warning("Could not save output of %s/%s: %s", session.id, key, e)
+                    continue
+                state.saved_seq = state.last_seq
+                state.saved_at = now
 
     async def get_or_create(
         self,
@@ -512,6 +548,8 @@ class SessionRegistry:
         resume_on_exit: bool = True,
         cli_agent: "CliAgent | None" = None,
         resume_conversation: str | None = None,
+        saved: "SessionRecord | None" = None,
+        restore_scrollback: bool = False,
     ) -> tuple[PTYSession, bool]:
         """Get an existing session or create a new one.
 
@@ -524,6 +562,9 @@ class SessionRegistry:
             resume_on_exit: Relaunch the agent into a fresh handoff brief on exit
             cli_agent: The agent to start; the configured one when omitted
             resume_conversation: Id of the conversation the agent should reopen
+            saved: What the session of this id was doing before the backend
+                stopped; a new session starts from it
+            restore_scrollback: Show the old session's output in the new terminal
             dummy_mode: Whether to run in dummy mode
             network_timeout: Max time to wait for network readiness (seconds)
 
@@ -554,6 +595,8 @@ class SessionRegistry:
                 resume_on_exit,
                 cli_agent,
                 resume_conversation,
+                saved,
+                restore_scrollback,
             )
             self._sessions[session_id] = session
             logger.info("Created new session: %s at %s", session_id, project_path)
@@ -573,12 +616,16 @@ class SessionRegistry:
         resume_on_exit: bool = True,
         cli_agent: "CliAgent | None" = None,
         resume_conversation: str | None = None,
+        saved: "SessionRecord | None" = None,
+        restore_scrollback: bool = False,
     ) -> PTYSession:
         """Create a new PTY session with the primary (claude) terminal."""
+        from backend.terminal.session_store import restore_into, start_dir
+
         pty = PTYManager()
         await pty.spawn(
             shell_command,
-            project_path,
+            start_dir(saved, SessionKey.CLAUDE, project_path),
             size or TerminalSize(cols=80, rows=24),
             env=pty_env,
         )
@@ -588,7 +635,12 @@ class SessionRegistry:
             project_path=project_path,
             mcp_config_path=(pty_env or {}).get("CADE_CLI_MCP_CONFIG"),
         )
-        session.add_terminal(SessionKey.CLAUDE, pty).ensure_reader()
+        if saved is not None:
+            restore_into(session, saved)
+        terminal = session.add_terminal(SessionKey.CLAUDE, pty)
+        if restore_scrollback:
+            self.replay_saved_output(session, SessionKey.CLAUDE)
+        terminal.ensure_reader()
 
         if dummy_mode:
             dummy_output = (
@@ -637,6 +689,22 @@ class SessionRegistry:
 
         return session
 
+    @staticmethod
+    def replay_saved_output(session: PTYSession, session_key: str) -> None:
+        """Put a terminal's output from before the backend stopped back in it.
+
+        Written before the reader starts, so it comes ahead of anything the
+        new shell prints and reaches clients the way any earlier output does.
+        """
+        from backend.terminal.session_store import get_session_store, replay_text
+
+        saved = get_session_store().scrollback.load(session.id, session_key)
+        terminal = session.get_terminal(session_key)
+        if saved and terminal is not None:
+            terminal.publish(replay_text(saved))
+            # Already on disk; nothing new to write until the shell speaks.
+            terminal.saved_seq = terminal.last_seq
+
     async def create_manual_terminal(
         self,
         session_id: str,
@@ -661,14 +729,17 @@ class SessionRegistry:
             if session.has_terminal(SessionKey.MANUAL):
                 return session.get_terminal(SessionKey.MANUAL)
 
+            saved_cwd = session.saved_cwds.get(SessionKey.MANUAL)
             pty = PTYManager()
             await pty.spawn(
                 shell_command,
-                session.project_path,
+                Path(saved_cwd) if saved_cwd and Path(saved_cwd).is_dir() else session.project_path,
                 size or TerminalSize(cols=80, rows=24),
             )
 
             terminal = session.add_terminal(SessionKey.MANUAL, pty)
+            if session.restore_scrollback:
+                self.replay_saved_output(session, SessionKey.MANUAL)
             terminal.ensure_reader()
             logger.info("Created manual terminal for session: %s", session_id)
             return terminal

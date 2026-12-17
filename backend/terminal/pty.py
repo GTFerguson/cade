@@ -842,6 +842,16 @@ class PTYManager:
         except OSError:
             return None
 
+    def shell_cwd(self) -> str | None:
+        """The folder the shell is in now, where the platform can say."""
+        pid = self.pid
+        if not pid:
+            return None
+        try:
+            return os.readlink(f"/proc/{pid}/cwd")
+        except OSError:
+            return None
+
     @classmethod
     def adopt(cls, master_fd: int, pid: int) -> PTYManager:
         """Wrap a PTY inherited from the previous program image."""

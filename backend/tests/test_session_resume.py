@@ -177,17 +177,19 @@ def test_codex_reopens_with_its_resume_subcommand():
     assert cmd == "codex resume thread-9"
 
 
-def test_reopening_does_not_also_send_the_starting_prompt():
-    cmd = build_launch_command("Read the brief", CLAUDE, resume_conversation="abc-123")
+def test_cursor_reopens_the_chat_cade_made_for_it():
+    cmd = build_launch_command(None, CURSOR, resume_conversation="chat-12345")
 
-    assert "Read the brief" not in cmd
+    assert "__cade_run_reopened --resume chat-12345;" in cmd
+    assert "cursor-agent --approve-mcps --resume chat-12345" in cmd
 
 
-def test_an_agent_that_cannot_reopen_starts_as_usual():
-    cmd = build_launch_command(None, CURSOR, resume_conversation="abc-123")
+def test_a_prompt_goes_into_a_conversation_made_ahead_of_the_launch():
+    """Cursor opened on a handoff: the chat is CADE's, the prompt starts it."""
+    cmd = build_launch_command("Read the brief", CURSOR, resume_conversation="chat-12345")
 
-    assert "__cade_run;" in cmd
-    assert "abc-123" not in cmd
+    assert "__cade_run_reopened --resume chat-12345 'Read the brief';" in cmd
+    assert "cursor-agent --approve-mcps --resume chat-12345 'Read the brief'" in cmd
 
 
 def fake_agent(bin_dir: Path, name: str, log: Path) -> None:
@@ -391,6 +393,7 @@ async def test_setup_reopens_the_saved_conversation_with_the_agent_that_wrote_it
 
     h = handler(tmp_path, user_starts=False)
     h._session_id = "tab-1"
+    h._initial_prompt = "Read the brief"
     session = PTYSession(id="tab-1", project_path=tmp_path)
     pty = AsyncMock(spec=PTYManager)
     pty.is_alive.return_value = True
@@ -407,15 +410,16 @@ async def test_setup_reopens_the_saved_conversation_with_the_agent_that_wrote_it
     assert kwargs["resume_conversation"] == "thread-9"
     assert kwargs["cli_agent"].adapter_id == "codex"
     assert kwargs["auto_start_claude"] is True
+    assert kwargs["saved"].codex_thread_id == "thread-9"
+    # The agent redraws its conversation; the old output is not shown twice.
+    assert kwargs["restore_scrollback"] is False
+    # A conversation being picked up again is not started over.
+    assert kwargs["initial_prompt"] is None
     assert session.agent == "codex"
-    assert session.codex_thread_id == "thread-9"
-    assert session.conversation_agent == "codex"
-    assert session.agent_title == "Fix billing"
 
     await h._send_connected()
     connected = h._ws.send_json.call_args_list[-1].args[0]
     assert connected["reopened"] is True
-    assert session.handoff == "docs/plans/handoff/billing.md"
 
 
 async def test_setup_leaves_a_session_that_is_still_running_alone(tmp_path: Path):
@@ -476,3 +480,256 @@ def test_a_record_with_both_conversations_and_no_agent_reopens_nothing(tmp_path:
     record = claude_record(tmp_path, conversation_agent=None, codex_thread_id="thread-9")
 
     assert resume_plan(record, tmp_path) is None
+
+
+# --- where the shell was, and what it showed --------------------------------
+
+
+@needs_unix_pty
+async def test_a_stopped_backend_leaves_each_shells_folder_and_output(tmp_path: Path):
+    sub_dir = tmp_path / "packages" / "api"
+    sub_dir.mkdir(parents=True)
+    registry = SessionRegistry()
+    session, _ = await registry.get_or_create("tab-1", tmp_path, "bash --norc", TerminalSize(80, 24))
+    await session.pty.write(f"cd {sub_dir} && echo marker-$((40+2))\n")
+    assert await wait_for(lambda: "marker-42" in session.get_scrollback())
+
+    await registry.stop()
+
+    store = store_mod.get_session_store()
+    assert store.get("tab-1").cwds == {"claude": str(sub_dir)}
+    assert "marker-42" in store.scrollback.load("tab-1", "claude")
+
+
+@needs_unix_pty
+async def test_a_recreated_shell_starts_where_the_old_one_was_and_shows_its_output(tmp_path: Path):
+    sub_dir = tmp_path / "packages" / "api"
+    sub_dir.mkdir(parents=True)
+    store = store_mod.get_session_store()
+    record = claude_record(tmp_path, agent_running=False, cwds={"claude": str(sub_dir)})
+    store.put_all([record])
+    store.scrollback.save("tab-1", "claude", "old output line\r\n")
+    registry = SessionRegistry()
+    try:
+        session, _ = await registry.get_or_create(
+            "tab-1", tmp_path, "bash --norc", TerminalSize(80, 24),
+            saved=record, restore_scrollback=True,
+        )
+
+        assert session.pty.shell_cwd() == str(sub_dir)
+        shown = session.get_scrollback()
+        assert shown.startswith("old output line")
+        assert store_mod.RESTORED_MARKER in shown
+        assert session.transcript_path == record.transcript_path
+    finally:
+        await registry.stop()
+
+
+@needs_unix_pty
+async def test_a_reopened_agents_terminal_does_not_replay_the_old_output(tmp_path: Path):
+    store = store_mod.get_session_store()
+    record = claude_record(tmp_path)
+    store.scrollback.save("tab-1", "claude", "old output line\r\n")
+    registry = SessionRegistry()
+    try:
+        session, _ = await registry.get_or_create(
+            "tab-1", tmp_path, "bash --norc", TerminalSize(80, 24), saved=record,
+        )
+
+        assert "old output line" not in session.get_scrollback()
+    finally:
+        await registry.stop()
+
+
+@needs_unix_pty
+async def test_the_second_terminal_comes_back_with_its_folder_and_output(tmp_path: Path):
+    sub_dir = tmp_path / "scripts"
+    sub_dir.mkdir()
+    store = store_mod.get_session_store()
+    record = claude_record(tmp_path, cwds={"manual": str(sub_dir)})
+    store.scrollback.save("tab-1", "manual", "manual shell output\r\n")
+    registry = SessionRegistry()
+    try:
+        await registry.get_or_create(
+            "tab-1", tmp_path, "bash --norc", TerminalSize(80, 24), saved=record,
+        )
+        manual = await registry.create_manual_terminal("tab-1", "bash --norc", TerminalSize(80, 24))
+
+        assert manual.pty.shell_cwd() == str(sub_dir)
+        assert manual.get_scrollback().startswith("manual shell output")
+    finally:
+        await registry.stop()
+
+
+def test_a_saved_folder_that_has_gone_falls_back_to_the_project(tmp_path: Path):
+    record = claude_record(tmp_path, cwds={"claude": str(tmp_path / "deleted")})
+
+    assert store_mod.start_dir(record, "claude", tmp_path) == tmp_path
+
+
+def test_saved_output_carries_no_terminal_titles(tmp_path: Path):
+    """An old title would rename the tab after a session that has ended."""
+    store = SessionStore(tmp_path)
+    store.scrollback.save("tab-1", "claude", "before\x1b]0;Fix billing\x07after\x1b]2;x\x1b\\end")
+
+    assert store.scrollback.load("tab-1", "claude") == "beforeafterend"
+
+
+def test_replayed_output_leaves_the_terminal_out_of_the_alternate_screen():
+    assert "\x1b[?1049l" in store_mod.replay_text("\x1b[?1049hvim was open")
+
+
+def test_forgetting_a_session_removes_its_output(tmp_path: Path):
+    store = SessionStore(tmp_path)
+    store.put_all([claude_record(tmp_path)])
+    store.scrollback.save("tab-1", "claude", "text")
+
+    store.forget("tab-1")
+
+    assert store.scrollback.load("tab-1", "claude") is None
+
+
+def test_output_whose_session_has_no_record_is_cleared_on_load(tmp_path: Path):
+    SessionStore(tmp_path).scrollback.save("gone", "claude", "text")
+
+    fresh = SessionStore(tmp_path)
+    fresh.get("anything")
+
+    assert fresh.scrollback.load("gone", "claude") is None
+
+
+def test_a_session_id_that_is_not_a_file_name_is_not_written(tmp_path: Path):
+    store = SessionStore(tmp_path)
+    store.scrollback.save("../escape", "claude", "text")
+
+    assert not list(tmp_path.parent.glob("escape*"))
+    assert not list(tmp_path.rglob("*.txt"))
+
+
+@needs_unix_pty
+async def test_output_is_written_rarely_while_running_and_always_on_stop(tmp_path: Path):
+    registry = SessionRegistry()
+    session, _ = await registry.get_or_create("tab-1", tmp_path, "bash --norc", TerminalSize(80, 24))
+    store = store_mod.get_session_store()
+    await session.pty.write("echo first-$((1+1))\n")
+    assert await wait_for(lambda: "first-2" in session.get_scrollback())
+    registry.save_sessions()
+    assert "first-2" in store.scrollback.load("tab-1", "claude")
+
+    await session.pty.write("echo second-$((2+2))\n")
+    assert await wait_for(lambda: "second-4" in session.get_scrollback())
+    registry.save_sessions()
+    assert "second-4" not in store.scrollback.load("tab-1", "claude")
+
+    await registry.stop()
+    assert "second-4" in store.scrollback.load("tab-1", "claude")
+
+
+# --- Cursor: a chat made ahead of the launch --------------------------------
+
+
+async def test_cursor_is_given_a_chat_cade_can_name_later(tmp_path: Path):
+    from backend.terminal.cli_agent_adapters import CursorAdapter
+
+    script = tmp_path / "cursor-agent"
+    script.write_text('#!/bin/sh\n[ "$1" = create-chat ] && echo 8f8442fc-3424-4188-94a6-8b3ebcbb6b55\n')
+    script.chmod(0o755)
+
+    chat = await CursorAdapter(command=str(script)).new_conversation(tmp_path)
+
+    assert chat == "8f8442fc-3424-4188-94a6-8b3ebcbb6b55"
+
+
+@pytest.mark.parametrize("body", ["exit 1", "echo 'not logged in; run login'", "sleep 30"])
+async def test_a_cursor_that_cannot_make_a_chat_is_launched_without_one(
+    tmp_path: Path, monkeypatch, body: str
+):
+    import backend.terminal.cli_agent_adapters as adapters_mod
+    from backend.terminal.cli_agent_adapters import CursorAdapter
+
+    monkeypatch.setattr(adapters_mod, "NEW_CONVERSATION_TIMEOUT", 0.5)
+    script = tmp_path / "cursor-agent"
+    script.write_text(f"#!/bin/sh\n{body}\n")
+    script.chmod(0o755)
+
+    assert await CursorAdapter(command=str(script)).new_conversation(tmp_path) is None
+    assert await CursorAdapter(command=str(tmp_path / "missing")).new_conversation(tmp_path) is None
+
+
+async def test_claude_and_codex_are_not_given_a_chat():
+    from backend.terminal.cli_agent_adapters import ClaudeCodeAdapter, CodexAdapter
+
+    assert await ClaudeCodeAdapter().new_conversation(Path("/")) is None
+    assert await CodexAdapter().new_conversation(Path("/")) is None
+
+
+async def test_setup_launches_cursor_into_a_new_chat_and_remembers_it(tmp_path: Path, monkeypatch):
+    from unittest.mock import MagicMock, patch
+
+    from backend.protocol import SessionKey
+    from backend.terminal.cli_agent_adapters import CursorAdapter
+    from backend.terminal.pty import PTYManager
+    from backend.terminal.sessions import PTYSession
+
+    async def made(self, cwd):
+        return "chat-12345678"
+
+    monkeypatch.setattr(CursorAdapter, "new_conversation", made)
+    h = handler(tmp_path)
+    h._session_id = "tab-1"
+    h._requested_agent = "cursor"
+    h._initial_prompt = "Read the brief"
+    session = PTYSession(id="tab-1", project_path=tmp_path)
+    pty = AsyncMock(spec=PTYManager)
+    pty.is_alive.return_value = True
+    session.add_terminal(SessionKey.CLAUDE, pty)
+    registry = AsyncMock(spec=SessionRegistry)
+    registry.get = MagicMock(return_value=None)
+    registry.get_or_create.return_value = (session, True)
+
+    with patch("backend.websocket.get_registry", return_value=registry), \
+            patch("backend.websocket.load_user_config", return_value=h._user_config):
+        await h._setup()
+
+    kwargs = registry.get_or_create.call_args.kwargs
+    assert kwargs["resume_conversation"] == "chat-12345678"
+    assert kwargs["initial_prompt"] == "Read the brief"
+    assert session.cursor_chat_id == "chat-12345678"
+    assert session.conversation_agent == "cursor"
+
+
+def test_a_cursor_chat_is_reopened(tmp_path: Path):
+    record = claude_record(
+        tmp_path, transcript_path=None, conversation_agent="cursor", cursor_chat_id="chat-12345678"
+    )
+
+    assert resume_plan(record, tmp_path) == ResumePlan("cursor", "chat-12345678")
+
+
+@needs_unix_pty
+async def test_the_connection_recreates_the_second_terminal_from_what_was_saved(tmp_path: Path):
+    """The route the interface takes: the handler makes the second terminal."""
+    sub_dir = tmp_path / "scripts"
+    sub_dir.mkdir()
+    store = store_mod.get_session_store()
+    record = claude_record(tmp_path, agent_running=False, cwds={"manual": str(sub_dir)})
+    store.scrollback.save("tab-1", "manual", "manual shell output\r\n")
+    registry = SessionRegistry()
+    h = handler(tmp_path)
+    h._session_id = "tab-1"
+    h._attach_terminal = AsyncMock()
+    from unittest.mock import patch
+
+    try:
+        h._session, _ = await registry.get_or_create(
+            "tab-1", tmp_path, "bash --norc", TerminalSize(80, 24), saved=record,
+        )
+        with patch("backend.websocket.get_registry", return_value=registry):
+            await h._create_manual_terminal()
+
+        manual = h._session.get_terminal("manual")
+        assert manual.pty.shell_cwd() == str(sub_dir)
+        assert manual.get_scrollback().startswith("manual shell output")
+        assert store_mod.RESTORED_MARKER in manual.get_scrollback()
+    finally:
+        await registry.stop()

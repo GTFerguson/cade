@@ -10,6 +10,7 @@ import type { RightPaneManager, RightPaneMode } from "../right-pane";
 import type { CustomKeyHandler } from "../terminal/terminal";
 import type { TerminalManager } from "../terminal/terminal-manager";
 import type { WebSocketClient } from "../platform/websocket";
+import type { TabView } from "./tab-view";
 
 /**
  * Persistent tab information stored in localStorage.
@@ -45,6 +46,8 @@ export interface TabInfo {
    * working on survives the backend forgetting its session.
    */
   handoff?: string;
+  /** What the tab was showing, where that differs from a new tab. */
+  view?: TabView;
   isRemote?: boolean;
   remoteProfileId?: string;
   remoteUrl?: string;
@@ -111,6 +114,8 @@ export interface ProjectContext {
   getRightPane(): RightPaneManager | null;
   setOnLaunchPlan(cb: (relPath: string, kind: "cli" | "chat") => void): void;
   setOnAgentTitle(cb: (title: string) => void): void;
+  restoreView(view: TabView): void;
+  setOnViewChange(cb: (view: TabView) => void): void;
   setTerminalKeyHandler(handler: CustomKeyHandler | null): void;
   toggleTerminal(): void;
 

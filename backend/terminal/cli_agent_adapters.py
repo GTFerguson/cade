@@ -21,9 +21,13 @@ terminal layer never touches vendor-specific config formats.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+import os
+import re
 import shlex
+import signal
 from dataclasses import dataclass
 from pathlib import Path
 from collections.abc import Callable
@@ -35,6 +39,12 @@ logger = logging.getLogger(__name__)
 # strips all of them, so the list keeps "cade-permissions": older builds
 # wrote it and it can still be sitting in a Codex or Cursor config.
 CADE_MCP_SERVER_NAMES = frozenset({"cade-orchestrator", "cade-permissions"})
+
+# Seconds to wait for an agent to make a conversation before launching it
+# without one; the tab must not sit blank on a slow or signed-out CLI.
+NEW_CONVERSATION_TIMEOUT = 5.0
+# What a conversation id may look like before it is typed into a shell.
+_CHAT_ID = re.compile(r"[A-Za-z0-9_-]{8,80}")
 
 # ── Capabilities ────────────────────────────────────────────────────────────
 
@@ -96,8 +106,18 @@ class CliCodingAgentAdapter(Protocol):
         self,
         conversation_id: str,
         mcp_config_path: str | Path | None = None,
+        prompt: str | None = None,
     ) -> str:
         """Shell-safe command reopening a conversation (no resume wrapper)."""
+        ...
+
+    async def new_conversation(self, cwd: Path) -> str | None:
+        """Make an empty conversation ahead of the launch and return its id.
+
+        For an agent that never tells CADE which conversation it has open:
+        launched into one CADE made, it can be reopened by that id later.
+        None for agents that report their own, and when making one fails.
+        """
         ...
 
     def install_mcp_config(
@@ -177,11 +197,18 @@ class ClaudeCodeAdapter:
         self,
         conversation_id: str,
         mcp_config_path: str | Path | None = None,
+        prompt: str | None = None,
     ) -> str:
         parts = [shlex.quote(self.command), "--resume", shlex.quote(conversation_id)]
         if mcp_config_path:
             parts.extend(["--mcp-config", shlex.quote(str(mcp_config_path))])
+        if prompt:
+            # `--` keeps the variadic --mcp-config from taking the prompt.
+            parts.extend(["--", shlex.quote(prompt)])
         return " ".join(parts)
+
+    async def new_conversation(self, cwd: Path) -> str | None:
+        return None  # its hooks name the transcript
 
     def install_mcp_config(
         self, servers: dict, project_dir: Path | None = None
@@ -329,8 +356,15 @@ class CodexAdapter:
         self,
         conversation_id: str,
         mcp_config_path: str | Path | None = None,
+        prompt: str | None = None,
     ) -> str:
-        return " ".join([shlex.quote(self.command), "resume", shlex.quote(conversation_id)])
+        parts = [shlex.quote(self.command), "resume", shlex.quote(conversation_id)]
+        if prompt:
+            parts.append(shlex.quote(prompt))
+        return " ".join(parts)
+
+    async def new_conversation(self, cwd: Path) -> str | None:
+        return None  # its notify names the thread
 
     def install_mcp_config(
         self, servers: dict, project_dir: Path | None = None
@@ -437,15 +471,51 @@ class CursorAdapter:
         return "mcp=(--approve-mcps)"
 
     def resume_args(self, conversation_id: str) -> list[str] | None:
-        # CADE never learns which chat a Cursor session has open.
-        return None
+        return ["--resume", conversation_id]
 
     def reopen_command(
         self,
         conversation_id: str,
         mcp_config_path: str | Path | None = None,
+        prompt: str | None = None,
     ) -> str:
-        return self.direct_command(None, mcp_config_path)
+        parts = [shlex.quote(self.command), "--approve-mcps", "--resume", shlex.quote(conversation_id)]
+        if prompt:
+            parts.append(shlex.quote(prompt))
+        return " ".join(parts)
+
+    async def new_conversation(self, cwd: Path) -> str | None:
+        """Cursor reports nothing about the chat it has open, so CADE makes
+        the chat and launches Cursor into it."""
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                self.command, "create-chat",
+                cwd=str(cwd),
+                stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL,
+                # Its own group, so a hung CLI is stopped along with anything
+                # it started that still holds the pipe open.
+                start_new_session=os.name != "nt",
+            )
+        except OSError:
+            return None
+        try:
+            out, _ = await asyncio.wait_for(proc.communicate(), NEW_CONVERSATION_TIMEOUT)
+        except asyncio.TimeoutError:
+            try:
+                if os.name != "nt":
+                    os.killpg(proc.pid, signal.SIGKILL)
+                else:
+                    proc.kill()
+            except ProcessLookupError:
+                pass
+            await proc.wait()
+            return None
+        chat_id = out.decode("utf-8", "replace").strip()
+        if proc.returncode != 0 or not _CHAT_ID.fullmatch(chat_id):
+            return None
+        return chat_id
 
     def install_mcp_config(
         self, servers: dict, project_dir: Path | None = None

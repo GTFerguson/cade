@@ -11,6 +11,7 @@ import type { EventHandler } from "../types";
 import type { AppState, TabInfo, TabManagerEvents, TabState } from "./types";
 import type { RemoteProfile } from "../remote/types";
 import { arrangeByGroup, moveWithinRun, UNGROUPED, visibleTabs } from "./tab-groups";
+import { cleanTabView, isDefaultView, sameView, type TabView } from "./tab-view";
 
 const STORAGE_KEY = "cade-app-state";
 const STATE_VERSION = 2;
@@ -26,10 +27,13 @@ export function migrateAppState(raw: unknown): AppState | null {
   if (state.version !== 1 && state.version !== STATE_VERSION) return null;
   return {
     version: STATE_VERSION,
-    tabs: state.tabs.map((tab) => {
-      if (!isFrozenAgentTitle(tab)) return tab;
-      const { customName: _typed, ...rest } = tab;
-      return { ...rest, name: getProjectName(tab.projectPath) };
+    tabs: state.tabs.map((saved) => {
+      const { view: rawView, ...tab } = saved;
+      const view = cleanTabView(rawView);
+      const kept: TabInfo = view ? { ...tab, view } : tab;
+      if (!isFrozenAgentTitle(kept)) return kept;
+      const { customName: _typed, ...rest } = kept;
+      return { ...rest, name: getProjectName(kept.projectPath) };
     }),
     activeTabId: typeof state.activeTabId === "string" ? state.activeTabId : "",
     collapsedGroups: Array.isArray(state.collapsedGroups)
@@ -273,6 +277,10 @@ export class TabManager {
     profile: RemoteProfile,
     projectPath?: string,
     group?: string,
+    // A saved tab being brought back. It keeps its id, which is the session
+    // id on the remote backend: under a new one the backend could neither
+    // attach it to a session still running nor reopen one that had stopped.
+    saved?: TabInfo,
   ): Promise<TabState> {
     if (!this.isTauri && profile.connectionType === "ssh-tunnel") {
       throw new Error(
@@ -281,9 +289,9 @@ export class TabManager {
       );
     }
 
-    const id = generateId();
+    const id = saved?.id ?? generateId();
     const path = projectPath || profile.defaultPath || "/";
-    const name = `${profile.name}: ${getProjectName(path)}`;
+    const name = saved?.customName ? saved.name : `${profile.name}: ${getProjectName(path)}`;
 
     let tunnelPid: number | undefined;
 
@@ -335,6 +343,11 @@ export class TabManager {
       remoteProfileId: profile.id,
       remoteUrl: profile.url,
       ...(group && { group }),
+      ...(saved?.customName && { customName: true }),
+      ...(saved?.agent && { agent: saved.agent }),
+      ...(saved?.handoff && { handoff: saved.handoff }),
+      ...(saved?.agentTitle && { agentTitle: saved.agentTitle }),
+      ...(saved?.view && { view: saved.view }),
     };
     const tabState = this.createTabState(tabInfo, profile.authToken);
     if (tunnelPid !== undefined) {
@@ -685,6 +698,15 @@ export class TabManager {
     return tab;
   }
 
+  /** Record what a tab is showing, so it comes back the same. */
+  setView(id: string, view: TabView): void {
+    const tab = this.tabs.get(id);
+    if (!tab || sameView(tab.view, view)) return;
+    if (isDefaultView(view)) delete tab.view;
+    else tab.view = view;
+    this.saveState();
+  }
+
   /**
    * Keep the tab's saved agent title until its relaunched agent says
    * otherwise. Called when the backend reports that it reopened the agent's
@@ -845,6 +867,7 @@ export class TabManager {
       if (tab.agent) info.agent = tab.agent;
       if (tab.handoff) info.handoff = tab.handoff;
       if (tab.agentTitle) info.agentTitle = tab.agentTitle;
+      if (!isDefaultView(tab.view)) info.view = tab.view!;
       if (tab.isRemote !== undefined) info.isRemote = tab.isRemote;
       if (tab.remoteProfileId !== undefined) info.remoteProfileId = tab.remoteProfileId;
       if (tab.remoteUrl !== undefined) info.remoteUrl = tab.remoteUrl;

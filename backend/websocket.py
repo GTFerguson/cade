@@ -574,6 +574,7 @@ class ConnectionHandler:
             self._session = PTYSession(id=self._session_id or "", project_path=self._working_dir)
             self._is_new_session = True
         elif self._session_id:
+            fresh_chat = await self._fresh_conversation(registry)
             self._session, self._is_new_session = await registry.get_or_create(
                 self._session_id,
                 self._working_dir,
@@ -582,18 +583,22 @@ class ConnectionHandler:
                 auto_start_claude=self._auto_start_agent,
                 dummy_mode=self._config.dummy_mode,
                 network_timeout=self._user_config.behavior.session.network_timeout,
-                initial_prompt=self._initial_prompt,
+                # A reopened conversation is not started over with a prompt.
+                initial_prompt=None if self._resume_plan else self._initial_prompt,
                 pty_env=self._cli_pty_env or None,
                 resume_on_exit=self._auto_resume_handoff,
                 cli_agent=self._cli_agent,
-                resume_conversation=self._resume_conversation,
+                resume_conversation=self._resume_conversation or fresh_chat,
+                saved=self._saved_record,
+                # An agent that is relaunched redraws its own conversation;
+                # the old output is for a terminal that comes back as a shell.
+                restore_scrollback=self._saved_record is not None and self._resume_plan is None,
             )
             if self._is_new_session and self._cli_agent is not self._config.cli_agent:
                 self._session.agent = self._cli_agent.adapter_id
-            if self._is_new_session and self._saved_record is not None:
-                from backend.terminal.session_store import restore_into
-
-                restore_into(self._session, self._saved_record)
+            if self._is_new_session and fresh_chat:
+                self._session.cursor_chat_id = fresh_chat
+                self._session.conversation_agent = self._cli_agent.adapter_id
             self._session.connected_clients.add(self._ws)
             self._apply_label()
             self._assign_initial_group()
@@ -702,6 +707,25 @@ class ConnectionHandler:
             self._user_config.behavior.session if self._user_config else None
         )
         return session_behavior is None or session_behavior.auto_start_claude
+
+    async def _fresh_conversation(self, registry) -> str | None:
+        """A conversation made ahead of the agent's launch, for an agent that
+        never says which one it has open (see CursorAdapter.new_conversation).
+
+        Only for a session about to be created with its agent started and
+        nothing to reopen.
+        """
+        if self._resume_plan is not None or not self._auto_start_agent or self._config.dummy_mode:
+            return None
+        existing = registry.get(self._session_id)
+        if existing is not None and existing.is_alive():
+            return None
+        from backend.terminal.cli_agent_adapters import adapter_from_descriptor
+        from backend.terminal.session_store import start_dir
+
+        adapter = adapter_from_descriptor(self._cli_agent)
+        where = start_dir(self._saved_record, SessionKey.CLAUDE, self._working_dir)
+        return await adapter.new_conversation(where)
 
     @property
     def _resume_conversation(self) -> str | None:
@@ -866,13 +890,19 @@ class ConnectionHandler:
         size = self._terminal_sizes.get(session_key, TerminalSize(cols=80, rows=24))
 
         # Create the PTY directly on the session
+        # A session recreated after the backend stopped gives its terminals
+        # back the folder they were in and what they showed.
+        saved_cwd = self._session.saved_cwds.get(session_key)
         pty = PTYManager()
         await pty.spawn(
             self._config.shell_command,
-            self._session.project_path,
+            Path(saved_cwd) if saved_cwd and Path(saved_cwd).is_dir() else self._session.project_path,
             size,
         )
-        self._session.add_terminal(session_key, pty).ensure_reader()
+        terminal = self._session.add_terminal(session_key, pty)
+        if self._session.restore_scrollback:
+            get_registry().replay_saved_output(self._session, session_key)
+        terminal.ensure_reader()
         await self._attach_terminal(session_key)
         logger.info("Created manual terminal '%s' for session: %s", session_key, self._session_id)
 
@@ -2708,11 +2738,11 @@ class ConnectionHandler:
 
             mcp_path = self._cli_pty_env.get("CADE_CLI_MCP_CONFIG")
             cmd = build_launch_command(
-                self._initial_prompt,
+                None if self._resume_plan else self._initial_prompt,
                 self._cli_agent,
                 mcp_path,
                 resume_on_exit=self._auto_resume_handoff,
-                resume_conversation=self._resume_conversation,
+                resume_conversation=self._resume_conversation or self._session.cursor_chat_id,
             )
             await self._session.pty.write(cmd + "\n")
         except asyncio.CancelledError:

@@ -33,11 +33,15 @@ SessionRegistry.get_or_create(resume_conversation=…) ──▶ `claude --resum
 |---|---|
 | `project_path` | A record is used only for a tab still on the same project |
 | `transcript_path`, `codex_thread_id` | The conversation, as the agent's hooks named it (see [[remote-sessions#Recent messages]]) |
+| `cursor_chat_id` | The chat CADE made for a Cursor session when it launched it (see [[#Cursor]]) |
+| `cwds` | The folder each terminal's shell was in, by terminal |
 | `conversation_agent` | Which agent reported last. A tab opened as Claude Code can have had Codex started in it by hand, and the conversation belongs to the one that wrote it |
 | `agent_running` | Whether a program other than the shell held the terminal when the record was written |
 | `label`, `label_custom`, `agent_title`, `group`, `agent`, `handoff` | What the session was called and where it sat, so listings read the same before the agent reports again |
 
 Only the conversation's id is stored. The conversation stays where the agent wrote it.
+
+Each terminal's output is kept apart from the records, one file per terminal under `~/.cade/scrollback/` (`ScrollbackStore`). It is up to `MAX_SCROLLBACK_SIZE` a terminal and changes constantly, so while the backend runs it is written at most every `SCROLLBACK_SAVE_INTERVAL` seconds and only when there is new output; a clean stop always writes it. Terminal titles are stripped on the way in, since an old title would rename the tab after a session that has ended.
 
 ### When it is saved
 
@@ -49,7 +53,7 @@ Only the conversation's id is stored. The conversation stays where the agent wro
 
 A save changes only the records of running sessions. After a restart the tabs reconnect one at a time, and a save in between must not forget the ones still to come back. A write is skipped when nothing but the time has changed.
 
-A record is removed when the user ends the session: closing its tab, or the phone's `[end]` (`SessionRegistry.remove`). Records untouched for `RETENTION_SECONDS` are dropped on load.
+A record and its output files are removed when the user ends the session: closing its tab, or the phone's `[end]` (`SessionRegistry.remove`). Records untouched for `RETENTION_SECONDS` are dropped on load, and output files with no record go with them.
 
 ### Whether an agent was running
 
@@ -68,12 +72,27 @@ The check cannot tell an agent from any other foreground program. A tab in which
 | Claude Code conversation whose transcript file is gone, or a Codex thread with no rollout | Nothing reopened |
 | Claude Code conversation | `claude --resume <transcript file's name>` |
 | Codex thread | `codex resume <thread id>` |
+| Cursor chat | `cursor-agent --resume <chat id>` |
 
 A record that names one conversation but not which agent reported last (a session started by a build that did not note it) is taken to belong to that conversation's agent.
 
 With a plan, the session's agent becomes the one the conversation belongs to, so its environment and MCP wiring match. The agent is started even where the user has asked for idle shells (`auto-start-claude = false`): that setting is about new tabs, and this one had an agent running. A server run with `--no-claude` still starts none.
 
-The new session is then given the old one's conversation fields (`restore_into`). An agent reports its conversation only when it next does something, so without this a tab reopened and closed again untouched would be saved empty.
+The new session is given the old one's conversation fields as it is created (`restore_into`, from `SessionRegistry._create_session`). An agent reports its conversation only when it next does something, so without this a tab reopened and closed again untouched would be saved empty.
+
+### Where the shell starts
+
+A recreated terminal's shell starts in the folder the old one was in (`start_dir`, read from `/proc/<pid>/cwd` when the record was written), falling back to the project when that folder has gone. An agent started from a subfolder or a worktree is therefore relaunched from there. This holds for the second terminal too, which the connection makes when the interface asks for it (`ConnectionHandler._create_manual_terminal`), possibly long after the first.
+
+### What the terminal showed
+
+A terminal that comes back as a plain shell is given its old output: `SessionRegistry.replay_saved_output` publishes the saved text into the new terminal before its reader starts, so it precedes whatever the new shell prints and reaches clients like any earlier output. It is closed off with the sequences that undo what the last program may have left on (alternate screen, colours, scroll region, hidden cursor, mouse reporting, bracketed paste) and a dimmed line saying it was restored.
+
+The agent's own terminal is not replayed when its conversation is reopened: the agent redraws the conversation, and both would show it twice.
+
+### Cursor
+
+Cursor reports nothing about the chat it has open. CADE therefore makes the chat itself before a launch (`CursorAdapter.new_conversation` runs `cursor-agent create-chat`, from `ConnectionHandler._fresh_conversation`) and starts Cursor in it with `--resume <id>`; a starting prompt goes into that chat. The id is kept on the session as `cursor_chat_id`. If the CLI fails, hangs past `NEW_CONVERSATION_TIMEOUT` or prints something that is not an id, Cursor is launched as before and the tab cannot be reopened later.
 
 ### The command
 
@@ -89,31 +108,53 @@ A tab the user has not named shows the title its agent sets on the terminal. An 
 | Session still running (`sessionRestored`) | Kept; the terminal reports the title again as usual |
 | A new session with nothing reopened | Dropped |
 
+### What the tab was showing
+
+The browser saves, with each tab, what it showed where that differs from a new tab (`TabInfo.view`, `frontend/src/tabs/tab-view.ts`): the full-width dashboard, the second terminal, and the right pane's plans or dashboard mode. `ProjectContextImpl` reports a change whenever one of those switches and `TabManager.setView` stores it.
+
+A returning tab puts the view back in two steps (`restoreView`, `applyPendingView`): the terminal and the plans pane once the project has loaded, the dashboard only when its config arrives, because a project whose dashboard has gone would otherwise open on an empty one. A part still waiting to be put back is saved as it was (`viewToSave`), so changing one part in the meantime does not record the others at their defaults.
+
+File-tree expansion, the open file and the pane widths were already kept per project; see [[frontend-architecture#UI Session Persistence]].
+
+### Remote tabs
+
+A remote tab is recreated on resume so that its tunnel and token are set up again (`handleResumeSession`). It now keeps its id, name, agent, handoff and view (`TabManager.createRemoteTab`'s `saved` argument). The id is the session id on the remote backend: under a new one that backend could neither attach the tab to a session still running nor reopen one that had stopped.
+
 ## Design decisions
 
 **The backend keeps the record, not the browser.** The browser cannot know the conversation id or whether the agent was running, and a session is often opened from more than one device. The tab only has to come back with the same id.
 
-**The agent reopens its own conversation.** CADE does not save or replay the terminal. The old screen is gone; the agent redraws the conversation when it resumes it, which is also what makes the session usable again and not only readable.
+**The agent reopens its own conversation.** Replaying the old screen would show the conversation without making it usable. The agent redraws it when it resumes, and saved output is used only for terminals that come back as shells.
 
 **A missing conversation is checked for before the launch.** An agent told to resume something it cannot find exits with an error, which in a restored tab reads as CADE having broken the tab. Without a conversation the tab starts as a new one would.
 
-**Cursor is not reopened.** CADE never learns which chat a Cursor session has open (`CursorAdapter.resume_args` returns None), so its tabs come back as before.
-
 ## Boundaries
 
-- Terminal scrollback is not kept. What the shell showed before the agent started, and anything in the second (manual) terminal, is gone.
-- A program other than the agent that was running at shutdown is not restarted.
-- Claude Code finds a conversation by the folder it was started in. An agent started by hand from a subfolder of the project will not find its conversation when relaunched from the project root, and the error is shown in the tab.
-- The API chat pane and orchestrator workers are separate from this; see [[agent-orchestration]].
-- Remote tabs are recreated with a new id on resume (`handleResumeSession` in `frontend/src/main.ts`), so a remote backend that has itself restarted has no record to match.
+- A program other than the agent that was running at shutdown is not restarted. Its output is shown again; the program is not.
+- A backend killed outright leaves terminal output up to `SCROLLBACK_SAVE_INTERVAL` old, and records up to `SAVE_INTERVAL` old.
+- In the agent's own terminal, what the shell showed before the agent started is not shown again when the conversation is reopened.
+- A Cursor started by hand in a tab, or relaunched by a handoff, is in a chat CADE did not make; the tab reopens the chat CADE made, or none.
+- The right pane's editor, symbol and worker-agent modes are not put back, and neither is the chat pane: the API chat's conversation and orchestrator workers live in the backend's memory (see [[agent-orchestration]]).
+- Tab view state is per browser, like the tabs themselves.
 
 ## Configuration
 
-Nothing is configurable. `SAVE_INTERVAL` and `CLEANUP_INTERVAL` are constants in `backend/terminal/sessions.py`; `RETENTION_SECONDS` and `REFRESH_SECONDS` in `backend/terminal/session_store.py`.
+Nothing is configurable. `SAVE_INTERVAL`, `SCROLLBACK_SAVE_INTERVAL` and `CLEANUP_INTERVAL` are constants in `backend/terminal/sessions.py`; `RETENTION_SECONDS` and `REFRESH_SECONDS` in `backend/terminal/session_store.py`; `NEW_CONVERSATION_TIMEOUT` in `backend/terminal/cli_agent_adapters.py`.
 
 ## Verification
 
-Covered by `backend/tests/test_session_resume.py`, which includes a real shell launching a stand-in agent, and by the restart cases in `frontend/src/tabs/session-title.test.ts`. Also run against a throwaway backend (its own home folder, a stand-in `claude`) stopped with SIGTERM and started again: the second launch received `--resume` with the saved conversation. The command itself was run with Claude Code 2.1.351 on a throwaway conversation (`claude --resume <id> --mcp-config <file>` in a terminal) and showed the earlier reply. Not yet run in the installed desktop app, and `codex resume <id>` has been checked against Codex's help text only.
+Covered by `backend/tests/test_session_resume.py` (real shells, a stand-in agent), and by `frontend/src/tabs/session-title.test.ts` and `tab-view.test.ts`.
+
+Run on 2026-12-17 outside the test suites:
+
+| What | How | Result |
+|---|---|---|
+| The whole chain | A throwaway backend (own home folder, stand-in `claude`) driven from a headless browser: open a tab, switch to the second terminal, stop the backend with SIGTERM, start it, `RESUME SESSION` | Same tab id and name, second terminal showing with its old output and the restored line, agent launched with `--resume <saved id>` |
+| Claude Code 2.1.351 | `claude --resume <id> --mcp-config <file>` on a throwaway conversation, from its own folder and from the parent folder | Earlier reply shown both times; the title is the program name until the next turn |
+| Codex 0.178.0 | `codex resume <id>` on a throwaway thread | Earlier reply shown |
+| Cursor | `cursor-agent create-chat`, then `cursor-agent --resume <id> --approve-mcps` | A chat id in under a second; the launch was accepted but stopped at Cursor's login prompt, so the reopened chat itself was not seen |
+
+Not yet run in the installed desktop app. Remote tabs are covered by unit tests only; no remote backend was available.
 
 ## See Also
 
