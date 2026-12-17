@@ -325,7 +325,13 @@ export class TouchToolbar implements Component {
     const keyboardHeight = window.innerHeight - vv.height;
     const viewportShrank = this.prevVvHeight > 0 && vv.height < this.prevVvHeight;
     this.prevVvHeight = vv.height;
-    this.toolbar.style.bottom = `${Math.max(0, keyboardHeight)}px`;
+    // The bar is fixed to the page, and the browser can pan what is visible
+    // down the page while the keyboard is up (a scroll, or its own move to
+    // show the focused field). The keyboard stays put, so the gap between the
+    // visible area and the page's bottom shrinks by the pan; measured from
+    // the keyboard's height alone the bar rose up the screen by that much.
+    const offsetTop = vv.offsetTop || 0;
+    this.toolbar.style.bottom = `${Math.max(0, keyboardHeight - offsetTop)}px`;
 
     const open = keyboardHeight > 0;
     if (open !== this.keyboardOpen) {
@@ -336,7 +342,7 @@ export class TouchToolbar implements Component {
       this.callbacks.onKeyboardChange?.(true);
     }
 
-    this.syncViewportHeight(vv.height, open);
+    this.syncViewportHeight(vv.height, open, offsetTop);
 
     // When keyboard is visible, safe-area padding is unnecessary
     this.toolbar.style.paddingBottom = open ? "0" : "";
@@ -350,7 +356,7 @@ export class TouchToolbar implements Component {
    * CSS cascade ambiguity; the --vvh variable is a secondary fallback for the
    * terminal-pane calc() rule.
    */
-  private syncViewportHeight(height: number, keyboardOpen = false): void {
+  private syncViewportHeight(height: number, keyboardOpen = false, offsetTop = 0): void {
     const appEl = document.getElementById("app");
     if (!appEl) return;
     if (keyboardOpen) {
@@ -358,7 +364,9 @@ export class TouchToolbar implements Component {
       // to position:fixed which also prevents the body-scroll iOS triggers on
       // input focus from shifting the container out of view.
       appEl.style.position = "fixed";
-      appEl.style.top = "0";
+      // Follows the visible area down the page for the same reason the bar
+      // does: left at the top, its lower part slid under the keyboard.
+      appEl.style.top = `${offsetTop}px`;
       appEl.style.left = "0";
       appEl.style.right = "0";
       appEl.style.height = `${height}px`;

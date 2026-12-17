@@ -75,3 +75,71 @@ describe("the composer", () => {
     expect(bar.classList.contains("keys-open")).toBe(false);
   });
 });
+
+describe("the bar over the keyboard", () => {
+  let toolbar: TouchToolbar | null = null;
+  const realViewport = Object.getOwnPropertyDescriptor(window, "visualViewport");
+  const realHeight = window.innerHeight;
+
+  afterEach(() => {
+    toolbar?.dispose();
+    document.getElementById("touch-toolbar")?.remove();
+    document.getElementById("app")?.remove();
+    if (realViewport) Object.defineProperty(window, "visualViewport", realViewport);
+    else delete (window as { visualViewport?: unknown }).visualViewport;
+    Object.defineProperty(window, "innerHeight", { value: realHeight, configurable: true });
+  });
+
+  /** A phone whose layout viewport is 800 tall, with a viewport we can move. */
+  function phone() {
+    const viewport = Object.assign(new EventTarget(), { height: 800, offsetTop: 0 });
+    Object.defineProperty(window, "visualViewport", { value: viewport, configurable: true });
+    Object.defineProperty(window, "innerHeight", { value: 800, configurable: true });
+    const app = document.createElement("div");
+    app.id = "app";
+    const host = document.createElement("div");
+    host.id = "touch-toolbar";
+    document.body.append(app, host);
+    toolbar = new TouchToolbar({
+      sendInput: vi.fn(), sendComposed: vi.fn(), onCmd: vi.fn(), onFontStep: vi.fn(), onRepaint: vi.fn(),
+    });
+    toolbar.initialize();
+    const move = (height: number, offsetTop: number, event: "resize" | "scroll") => {
+      viewport.height = height;
+      viewport.offsetTop = offsetTop;
+      viewport.dispatchEvent(new Event(event));
+    };
+    return { host, app, move };
+  }
+
+  it("sits on the keyboard when it opens", () => {
+    const { host, move } = phone();
+    move(500, 0, "resize");
+    expect(host.style.bottom).toBe("300px");
+  });
+
+  it("stays on the keyboard when the page behind it scrolls", () => {
+    // The browser pans what is visible down the page; the keyboard has not
+    // moved, so the gap under the visible area is smaller by that much.
+    const { host, app, move } = phone();
+    move(500, 0, "resize");
+    move(500, 120, "scroll");
+    expect(host.style.bottom).toBe("180px");
+    expect(app.style.top).toBe("120px");
+    expect(app.style.height).toBe("500px");
+  });
+
+  it("never goes below the bottom of the page", () => {
+    const { host, move } = phone();
+    move(500, 400, "scroll");
+    expect(host.style.bottom).toBe("0px");
+  });
+
+  it("goes back to the bottom when the keyboard closes", () => {
+    const { host, app, move } = phone();
+    move(500, 120, "scroll");
+    move(800, 0, "resize");
+    expect(host.style.bottom).toBe("0px");
+    expect(app.style.top).toBe("");
+  });
+});
