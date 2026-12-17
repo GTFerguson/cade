@@ -122,8 +122,9 @@ export class TabBar implements Component {
     this.container.classList.toggle("empty", tabs.length === 0);
 
     const isTauri = (window as any).__TAURI__ === true;
+    this.container.classList.toggle("tab-bar--windowed", isTauri);
 
-    // Add draggable spacers for empty grid areas (replaces ::before and ::after)
+    // A draggable spacer for the empty grid area (replaces ::before)
     if (isTauri) {
       const spacerLeft = document.createElement("div");
       spacerLeft.className = "tab-bar-spacer-left";
@@ -221,18 +222,11 @@ export class TabBar implements Component {
 
     tabArea.appendChild(addButton);
     this.container.appendChild(tabArea);
-    // Over the stretch of bar above the file tree, which nothing else uses.
-    // At the end of the tab area it went unseen in the desktop window: with
-    // the viewer closed the tabs reach the corner, and the window buttons
-    // there are drawn on top.
+    // Over the stretch of bar above the file tree, which nothing else uses:
+    // the far end of the tab area belongs to the tabs and the window buttons.
     if (this.updateReady) this.container.appendChild(this.createUpdateMarker());
 
     if (isTauri) {
-      const spacerRight = document.createElement("div");
-      spacerRight.className = "tab-bar-spacer-right";
-      spacerRight.setAttribute("data-tauri-drag-region", "");
-      this.container.appendChild(spacerRight);
-
       const windowControls = this.createWindowControls();
       this.container.appendChild(windowControls);
     }

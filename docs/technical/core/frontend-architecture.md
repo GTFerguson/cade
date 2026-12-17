@@ -61,7 +61,7 @@ Manages the collection of open tabs and persists tab state to localStorage.
 
 ### TabBar (`tabs/tab-bar.ts`)
 
-Renders the tab bar UI above the terminal pane.
+Renders the tab bar UI above the terminal and viewer panes.
 
 **Features:**
 
@@ -126,7 +126,7 @@ When pane proportions change, Layout updates these CSS variables on `:root`:
 | `--layout-terminal` | Terminal pane width (e.g., `50%`) |
 | `--layout-viewer` | Viewer pane width (e.g., `30%`) |
 
-The tab bar uses these variables for its grid columns, keeping tabs aligned above the terminal pane during resize.
+The tab bar uses these variables for its grid columns, so the tabs start at the terminal pane's left edge during resize. The tab area then spans the terminal and viewer columns (`.tab-area` in `styles/layout/tabs.css`): the viewer draws nothing in the bar, so opening it does not take room from the tabs. Only the stretch above the file tree stays empty, for the update marker. In the desktop window the tab area is padded at its right end by the width of the window buttons (`.tab-bar--windowed`, `--window-control-width`), so tabs stop short of them instead of running underneath.
 
 **Mobile Layout:**
 

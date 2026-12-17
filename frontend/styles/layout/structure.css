@@ -19,7 +19,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 46px;
+  width: var(--window-control-width);
   height: 36px;
   border: none;
   background: transparent;

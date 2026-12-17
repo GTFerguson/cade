@@ -9,6 +9,7 @@
   flex-shrink: 0;
   position: relative;
   overflow: visible; /* Allow window controls to extend beyond grid */
+  --window-control-width: 46px;
 }
 
 /* Empty space above file tree - DRAGGABLE in Tauri */
@@ -19,16 +20,13 @@
   border-bottom: 1px solid var(--border-color);
 }
 
-/* Empty space above viewer - DRAGGABLE in Tauri */
-.tab-bar::after {
-  content: '';
-  grid-column: 4 / 6;
-  background: var(--bg-secondary);
-  border-bottom: 1px solid var(--border-color);
-}
-
+/* The tabs run on over the viewer: nothing of the viewer's is drawn in the
+   bar, so that stretch is theirs whether the viewer is open or not. The
+   line along the bottom is the area's own, so it carries on past the last
+   tab; an active tab covers it with its background. */
 .tab-area {
-  grid-column: 3;
+  grid-column: 3 / 6;
+  box-shadow: inset 0 -1px 0 var(--border-color);
   display: flex;
   align-items: flex-end;
   padding: 0 8px;
@@ -44,19 +42,19 @@
   cursor: move; /* Visual feedback that this area is draggable */
 }
 
-.tab-bar-spacer-right {
-  grid-column: 4 / 6;
-  background: var(--bg-secondary);
-  border-bottom: 1px solid var(--border-color);
-  cursor: move; /* Visual feedback that this area is draggable */
+/* The desktop window draws its own buttons over the end of the bar; the
+   tabs stop short of them. */
+.tab-bar--windowed .tab-area {
+  padding-right: calc(8px + 3 * var(--window-control-width));
 }
 
 .tab-bar.empty::before,
-.tab-bar.empty::after,
-.tab-bar.empty .tab-bar-spacer-left,
-.tab-bar.empty .tab-bar-spacer-right,
-.tab-bar.empty .tab-area {
+.tab-bar.empty .tab-bar-spacer-left {
   border-bottom: none;
+}
+
+.tab-bar.empty .tab-area {
+  box-shadow: none;
 }
 
 .tab-bar.empty .tab-add-button {
