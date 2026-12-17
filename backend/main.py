@@ -367,6 +367,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     yield
 
     logger.info("CADE shutting down")
+    # First, while every shell is still up: whoever stops the backend may not
+    # wait for the rest of this to finish.
+    registry.save_sessions()
     await pull_requests.stop()
     await session_contexts.stop()
 
@@ -888,10 +891,17 @@ def create_app(config: Config | None = None) -> FastAPI:
             return JSONResponse({"status": "no-session"}, status_code=404)
         # Any hook can say where the transcript is, whether or not it changes
         # the session's state.
+        known = (session.transcript_path, session.codex_thread_id, session.conversation_agent)
         if body.transcript_path:
             session.transcript_path = body.transcript_path
+            session.conversation_agent = "claude-code"
         if body.thread_id:
             bind_codex_thread(sessions, session, body.thread_id)
+            session.conversation_agent = "codex"
+        if known != (session.transcript_path, session.codex_thread_id, session.conversation_agent):
+            # A conversation the session can be reopened on: saved now, since
+            # a backend that is killed gets no chance to save it later.
+            get_registry().save_sessions()
         if not relevant:
             return JSONResponse({"status": "ignored"})
         if is_late_reminder(session, event):

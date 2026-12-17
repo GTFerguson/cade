@@ -243,6 +243,8 @@ class SessionHandoff:
     codex_thread_id: str | None = None
     label_custom: bool = False
     agent_title: str | None = None
+    conversation_agent: str | None = None
+    handoff: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -262,6 +264,8 @@ class SessionHandoff:
             "codex_thread_id": self.codex_thread_id,
             "label_custom": self.label_custom,
             "agent_title": self.agent_title,
+            "conversation_agent": self.conversation_agent,
+            "handoff": self.handoff,
             "terminals": [t.to_dict() for t in self.terminals],
         }
 
@@ -284,6 +288,8 @@ class SessionHandoff:
             codex_thread_id=d.get("codex_thread_id"),
             label_custom=d.get("label_custom") is True,
             agent_title=d.get("agent_title"),
+            conversation_agent=d.get("conversation_agent"),
+            handoff=d.get("handoff"),
             terminals=[TerminalHandoff.from_dict(t) for t in d.get("terminals", [])],
         )
 
@@ -373,6 +379,8 @@ async def export_sessions(registry: SessionRegistry) -> list[SessionHandoff]:
             codex_thread_id=session.codex_thread_id,
             label_custom=session.label_custom,
             agent_title=session.agent_title,
+            conversation_agent=session.conversation_agent,
+            handoff=session.handoff,
         )
         for key, terminal in session.terminals.items():
             descriptor = terminal.pty.handoff_descriptor()
@@ -427,6 +435,8 @@ def import_sessions(manifest: Manifest, registry: SessionRegistry) -> int:
             codex_thread_id=item.codex_thread_id,
             label_custom=item.label_custom,
             agent_title=item.agent_title,
+            conversation_agent=item.conversation_agent,
+            handoff=item.handoff,
         )
         for term in item.terminals:
             if not _fd_is_open(term.master_fd):

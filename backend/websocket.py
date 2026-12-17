@@ -178,6 +178,9 @@ class ConnectionHandler:
         # The tab was opened from the project picker, which is a request to
         # start the agent chosen there. Sent once, in SET_PROJECT.
         self._start_agent_requested = False
+        # Conversation a session recreated after a restart should reopen,
+        # worked out in _setup from what the old session left on disk.
+        self._resume_plan = None
         # The handoff the tab says it was opened on, sent in SET_PROJECT.
         self._requested_handoff: str | None = None
         # Watching and indexing are shared with other connections on the same
@@ -482,8 +485,27 @@ class ConnectionHandler:
         # A session that already exists runs the agent it was started with;
         # only a session being created takes the agent this tab asked for.
         existing = get_registry().get(self._session_id) if self._session_id else None
+        self._saved_record = None
+        if (
+            self._session_id
+            and not self._kiosk_mode
+            and not self._config.dummy_mode
+            and (existing is None or not existing.is_alive())
+        ):
+            from backend.terminal.session_store import get_session_store, resume_plan
+
+            record = get_session_store().get(self._session_id)
+            # A record made on another project says nothing about this tab.
+            if record is not None and Path(record.project_path) == self._working_dir:
+                self._saved_record = record
+            self._resume_plan = resume_plan(self._saved_record, self._working_dir)
+        if self._resume_plan is not None:
+            # The conversation belongs to the agent that wrote it, which is
+            # not always the one the tab was opened with.
+            self._requested_agent = self._resume_plan.agent
         self._cli_agent = agent_descriptor(
-            existing.agent if existing is not None else self._requested_agent,
+            existing.agent if existing is not None and self._resume_plan is None
+            else self._requested_agent,
             self._config.cli_agent,
         )
 
@@ -564,9 +586,14 @@ class ConnectionHandler:
                 pty_env=self._cli_pty_env or None,
                 resume_on_exit=self._auto_resume_handoff,
                 cli_agent=self._cli_agent,
+                resume_conversation=self._resume_conversation,
             )
             if self._is_new_session and self._cli_agent is not self._config.cli_agent:
                 self._session.agent = self._cli_agent.adapter_id
+            if self._is_new_session and self._saved_record is not None:
+                from backend.terminal.session_store import restore_into
+
+                restore_into(self._session, self._saved_record)
             self._session.connected_clients.add(self._ws)
             self._apply_label()
             self._assign_initial_group()
@@ -667,12 +694,18 @@ class ConnectionHandler:
         """
         if not self._config.auto_start_claude:
             return False
-        if self._start_agent_requested or self._initial_prompt:
+        # A tab whose agent was running when the backend stopped gets it back,
+        # whatever is asked of tabs that are new.
+        if self._start_agent_requested or self._initial_prompt or self._resume_plan:
             return True
         session_behavior = (
             self._user_config.behavior.session if self._user_config else None
         )
         return session_behavior is None or session_behavior.auto_start_claude
+
+    @property
+    def _resume_conversation(self) -> str | None:
+        return self._resume_plan.conversation_id if self._resume_plan else None
 
     @property
     def _auto_resume_handoff(self) -> bool:
@@ -2676,6 +2709,7 @@ class ConnectionHandler:
                 self._cli_agent,
                 mcp_path,
                 resume_on_exit=self._auto_resume_handoff,
+                resume_conversation=self._resume_conversation,
             )
             await self._session.pty.write(cmd + "\n")
         except asyncio.CancelledError:

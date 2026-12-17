@@ -43,6 +43,16 @@ def _isolate_global_state(monkeypatch: pytest.MonkeyPatch) -> Generator[None, No
     no_codex = Path(tempfile.gettempdir()) / "cade-tests-no-codex" / ".codex" / "config.toml"
     monkeypatch.setattr(adapters_mod, "_codex_config_path", lambda: no_codex)
 
+    # A stopping registry saves its sessions for reopening; tests must not
+    # write theirs into the developer's real ~/.cade/sessions.json.
+    import backend.terminal.session_store as store_mod
+
+    monkeypatch.setattr(
+        store_mod,
+        "_store",
+        store_mod.SessionStore(Path(tempfile.mkdtemp(prefix="cade-tests-sessions-"))),
+    )
+
     import backend.orchestrator.manager as orch_mod
     import backend.permissions.manager as perm_mod
     import core.backend.providers.config as providers_mod

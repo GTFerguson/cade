@@ -28,6 +28,12 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+# Seconds between sweeps for dead and abandoned sessions.
+CLEANUP_INTERVAL = 60
+# Seconds between saves of what each session is doing. A backend killed
+# without warning leaves a record at most this old.
+SAVE_INTERVAL = 15
+
 # Maximum scrollback buffer size (~512KB)
 MAX_SCROLLBACK_SIZE = 512 * 1024
 
@@ -279,6 +285,9 @@ class PTYSession:
     # Code's transcript file, or the Codex thread its rollout is named after.
     transcript_path: str | None = None
     codex_thread_id: str | None = None
+    # Adapter id of the agent that reported its conversation last, which is
+    # the one to reopen when the session is recreated (see session_store.py).
+    conversation_agent: str | None = None
     attention_at: float = 0.0
     # Summary of the open pull request for the branch checked out in the
     # project, or None (see backend/pull_requests.py).
@@ -453,12 +462,41 @@ class SessionRegistry:
                 pass
             self._cleanup_task = None
 
+        # Before anything is closed: once a shell is gone nothing can say
+        # whether an agent was running in it.
+        self.save_sessions()
+
         async with self._lock:
             for session in list(self._sessions.values()):
                 await self._close_session(session)
             self._sessions.clear()
 
         logger.info("Session registry stopped")
+
+    def save_sessions(self) -> None:
+        """Record what every session is doing, so each can be reopened later.
+
+        Called as the backend stops, and again at intervals and whenever an
+        agent names its conversation so that a backend killed outright still
+        leaves something recent.
+        """
+        from backend.terminal.session_store import get_session_store, record_for
+
+        records = []
+        for session in self._sessions.values():
+            terminal = session.get_terminal(SessionKey.CLAUDE)
+            if terminal is None or not session.id:
+                continue
+            if terminal.pty.is_alive():
+                at_prompt = terminal.pty.shell_in_foreground()
+                running = None if at_prompt is None else not at_prompt
+            else:
+                running = False
+            records.append(record_for(session, running))
+        try:
+            get_session_store().put_all(records)
+        except OSError as e:
+            logger.warning("Could not save sessions: %s", e)
 
     async def get_or_create(
         self,
@@ -473,6 +511,7 @@ class SessionRegistry:
         pty_env: dict[str, str] | None = None,
         resume_on_exit: bool = True,
         cli_agent: "CliAgent | None" = None,
+        resume_conversation: str | None = None,
     ) -> tuple[PTYSession, bool]:
         """Get an existing session or create a new one.
 
@@ -484,6 +523,7 @@ class SessionRegistry:
             auto_start_claude: Whether to auto-start claude command
             resume_on_exit: Relaunch the agent into a fresh handoff brief on exit
             cli_agent: The agent to start; the configured one when omitted
+            resume_conversation: Id of the conversation the agent should reopen
             dummy_mode: Whether to run in dummy mode
             network_timeout: Max time to wait for network readiness (seconds)
 
@@ -513,6 +553,7 @@ class SessionRegistry:
                 pty_env,
                 resume_on_exit,
                 cli_agent,
+                resume_conversation,
             )
             self._sessions[session_id] = session
             logger.info("Created new session: %s at %s", session_id, project_path)
@@ -531,6 +572,7 @@ class SessionRegistry:
         pty_env: dict[str, str] | None = None,
         resume_on_exit: bool = True,
         cli_agent: "CliAgent | None" = None,
+        resume_conversation: str | None = None,
     ) -> PTYSession:
         """Create a new PTY session with the primary (claude) terminal."""
         pty = PTYManager()
@@ -589,6 +631,7 @@ class SessionRegistry:
                     cli_agent or get_config().cli_agent,
                     mcp_path,
                     resume_on_exit=resume_on_exit,
+                    resume_conversation=resume_conversation,
                 )
                 await pty.write(cmd + "\n")
 
@@ -671,6 +714,10 @@ class SessionRegistry:
             if session is not None:
                 await self._close_session(session)
                 logger.info("Removed session: %s", session_id)
+        # The user ended it, so there is nothing to reopen.
+        from backend.terminal.session_store import get_session_store
+
+        get_session_store().forget(session_id)
 
     def get(self, session_id: str) -> PTYSession | None:
         """Get a session by ID without modifying it."""
@@ -713,7 +760,12 @@ class SessionRegistry:
         """Periodically clean up orphaned sessions."""
         while True:
             try:
-                await asyncio.sleep(60)
+                # Sessions are saved more often than they are reaped, and
+                # before reaping, so one about to go for having no client is
+                # recorded as it was while its agent still ran.
+                for _ in range(CLEANUP_INTERVAL // SAVE_INTERVAL):
+                    await asyncio.sleep(SAVE_INTERVAL)
+                    self.save_sessions()
                 await self._cleanup_orphaned()
             except asyncio.CancelledError:
                 break

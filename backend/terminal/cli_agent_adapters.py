@@ -85,6 +85,21 @@ class CliCodingAgentAdapter(Protocol):
         """Bash snippet that populates the ``mcp`` array in the resume wrapper."""
         ...
 
+    def resume_args(self, conversation_id: str) -> list[str] | None:
+        """Arguments that make the agent reopen a conversation it already has.
+
+        None for an agent that cannot be told which conversation to reopen.
+        """
+        ...
+
+    def reopen_command(
+        self,
+        conversation_id: str,
+        mcp_config_path: str | Path | None = None,
+    ) -> str:
+        """Shell-safe command reopening a conversation (no resume wrapper)."""
+        ...
+
     def install_mcp_config(
         self,
         servers: dict,
@@ -154,6 +169,19 @@ class ClaudeCodeAdapter:
 
     def shell_mcp_array_assignment(self) -> str:
         return 'mcp=(--mcp-config "$CADE_CLI_MCP_CONFIG")'
+
+    def resume_args(self, conversation_id: str) -> list[str] | None:
+        return ["--resume", conversation_id]
+
+    def reopen_command(
+        self,
+        conversation_id: str,
+        mcp_config_path: str | Path | None = None,
+    ) -> str:
+        parts = [shlex.quote(self.command), "--resume", shlex.quote(conversation_id)]
+        if mcp_config_path:
+            parts.extend(["--mcp-config", shlex.quote(str(mcp_config_path))])
+        return " ".join(parts)
 
     def install_mcp_config(
         self, servers: dict, project_dir: Path | None = None
@@ -294,6 +322,16 @@ class CodexAdapter:
     def shell_mcp_array_assignment(self) -> str:
         return "mcp=()"  # MCP servers are in config.toml, no CLI args needed
 
+    def resume_args(self, conversation_id: str) -> list[str] | None:
+        return ["resume", conversation_id]
+
+    def reopen_command(
+        self,
+        conversation_id: str,
+        mcp_config_path: str | Path | None = None,
+    ) -> str:
+        return " ".join([shlex.quote(self.command), "resume", shlex.quote(conversation_id)])
+
     def install_mcp_config(
         self, servers: dict, project_dir: Path | None = None
     ) -> None:
@@ -397,6 +435,17 @@ class CursorAdapter:
 
     def shell_mcp_array_assignment(self) -> str:
         return "mcp=(--approve-mcps)"
+
+    def resume_args(self, conversation_id: str) -> list[str] | None:
+        # CADE never learns which chat a Cursor session has open.
+        return None
+
+    def reopen_command(
+        self,
+        conversation_id: str,
+        mcp_config_path: str | Path | None = None,
+    ) -> str:
+        return self.direct_command(None, mcp_config_path)
 
     def install_mcp_config(
         self, servers: dict, project_dir: Path | None = None

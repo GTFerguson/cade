@@ -826,6 +826,22 @@ class PTYManager:
             return None
         return self._pty.handoff_descriptor()
 
+    def shell_in_foreground(self) -> bool | None:
+        """Whether the shell itself holds the terminal, with nothing run in it.
+
+        False while a program started from the shell (an agent, an editor)
+        is in the foreground. None where the terminal cannot say: no
+        descriptor to ask (Windows), or the shell has gone.
+        """
+        descriptor = self.handoff_descriptor()
+        if descriptor is None:
+            return None
+        master_fd, pid = descriptor
+        try:
+            return os.tcgetpgrp(master_fd) == pid
+        except OSError:
+            return None
+
     @classmethod
     def adopt(cls, master_fd: int, pid: int) -> PTYManager:
         """Wrap a PTY inherited from the previous program image."""

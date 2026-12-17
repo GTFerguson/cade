@@ -1,7 +1,7 @@
 ---
 title: Frontend Architecture
 created: 2026-01-17
-updated: 2026-12-02
+updated: 2026-12-17
 status: active
 tags: [technical, frontend, architecture, wiki-links, tabs, session-persistence, keybindings, state-machine, mobile, dashboard]
 ---
@@ -535,6 +535,8 @@ PTY sessions persist across browser refreshes and reconnections. When a WebSocke
 4. On `session-restored` the frontend resets the terminal and replays the scrollback.
 
 Several clients can be attached to one session at once; output fans out to all of them. See [[remote-sessions]].
+
+A PTY does not survive the backend stopping. A tab reopened after that gets a new shell, and the backend relaunches the agent on the conversation it had; see [[session-resume]].
 
 **Scrollback Sanitization:**
 

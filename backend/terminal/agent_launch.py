@@ -234,19 +234,45 @@ __cade_agent() {{
     fi
 }}
 
-# Launch the agent, then keep relaunching into any fresh, unresumed handoff.
+# Reopen a conversation the agent already has. "$@" is the agent's own way of
+# naming it (see resume_args on its adapter), placed ahead of the MCP
+# arguments because Codex takes it as a subcommand.
+__cade_agent_reopen() {{
+    local -a mcp=()
+    if [ -n "${{CADE_CLI_MCP_CONFIG:-}}" ] && [ -f "$CADE_CLI_MCP_CONFIG" ]; then
+        __cade_patch_mcp_config
+        {mcp_array_assignment}
+    fi
+    command "$__CADE_AGENT_CMD" "$@" "${{mcp[@]}}"
+}}
+
+# Keep relaunching into any fresh, unresumed handoff once the agent has exited.
 # Touching the marker BEFORE launching caps this at one relaunch per brief, so a
 # crash-on-start or an immediate exit can't spin.
-__cade_run() {{
-    __cade_agent "$1"
-    local code=$?
-    [ -t 0 ] && [ -t 1 ] || return "$code"   # only resume real interactive TUIs
+__cade_follow_handoffs() {{
+    [ -t 0 ] && [ -t 1 ] || return 0   # only resume real interactive TUIs
     local brief
     while brief=$(__cade_resume_brief); [ -n "$brief" ]; do
         touch "$(__cade_marker)"
         clear 2>/dev/null
         __cade_agent "Read $brief and resume the work it describes, following its Contract section."
     done
+}}
+
+# Launch the agent, then follow its handoffs.
+__cade_run() {{
+    __cade_agent "$1"
+    local code=$?
+    __cade_follow_handoffs
+    return "$code"
+}}
+
+# The same, for a tab brought back after the backend restarted: the agent
+# reopens the conversation it had instead of starting a new one.
+__cade_run_reopened() {{
+    __cade_agent_reopen "$@"
+    local code=$?
+    __cade_follow_handoffs
     return "$code"
 }}
 
@@ -302,6 +328,7 @@ def build_launch_command(
     agent: "CliAgent",
     mcp_config_path: str | Path | None = None,
     resume_on_exit: bool = True,
+    resume_conversation: str | None = None,
 ) -> str:
     """The line typed into the PTY to start the agent.
 
@@ -310,14 +337,27 @@ def build_launch_command(
     to launching the agent directly so a broken resume install can never leave a
     blank terminal. Without it, the agent is launched directly and exiting it
     just returns to the shell.
+
+    ``resume_conversation`` is the id of a conversation the agent already has;
+    it reopens that one and ``initial_prompt`` is not used. An agent with no
+    way to reopen a conversation starts as usual.
     """
     adapter = adapter_from_descriptor(agent)
-    seed = f" {shlex.quote(initial_prompt)}" if initial_prompt else ""
-    direct = adapter.direct_command(initial_prompt, mcp_config_path)
+    reopen = adapter.resume_args(resume_conversation) if resume_conversation else None
+    if reopen:
+        args = " ".join(shlex.quote(a) for a in reopen)
+        direct = adapter.reopen_command(resume_conversation, mcp_config_path)
+        run = f"__cade_run_reopened {args}"
+        probe = "__cade_run_reopened"
+    else:
+        seed = f" {shlex.quote(initial_prompt)}" if initial_prompt else ""
+        direct = adapter.direct_command(initial_prompt, mcp_config_path)
+        run = f"__cade_run{seed}"
+        probe = "__cade_run"
     if not resume_on_exit:
         return direct
     return (
         f". {SHELL_SCRIPT_PATH} 2>/dev/null; "
-        f"if command -v __cade_run >/dev/null 2>&1; then __cade_run{seed}; "
+        f"if command -v {probe} >/dev/null 2>&1; then {run}; "
         f"else {direct}; fi"
     )
