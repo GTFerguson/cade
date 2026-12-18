@@ -138,6 +138,30 @@ The vendor-specific parts of `cade-resume.sh` come from a per-CLI **adapter** (`
 - **Cursor** has the servers merged into the project's `.cursor/mcp.json` and is launched with `--approve-mcps`. They are removed on session teardown.
 - **Codex** gets no servers. It reads them only from `~/.codex/config.toml`, which every Codex thread on the machine shares, so servers written there are started by all of them, in a CADE tab or not. CADE writes only a `notify` command into that file, which is how a Codex tab reports a finished turn (see [[remote-sessions#Attention]]). It writes it for every session and at startup, and never removes it, because every Codex on the machine reports through it. It also clears any servers an earlier build wrote.
 
+#### An agent typed by hand
+
+Until 18 December 2026 only an agent CADE launched got the config. With `auto-start-claude = false` every tab is an idle shell and the agent is typed in, so no agent had it: the config was not written for such a tab, and nothing added the flag to a `claude` the user ran. Which tabs could open a file in the viewer came down to how each agent had been started, and a tab changed sides when it was reopened after a restart ([[session-resume]]).
+
+Both halves are now unconditional:
+
+- `ConnectionHandler._prepare_cli_orchestrator_env` writes the config and sets `CADE_CLI_MCP_CONFIG` for every tab, whether or not CADE starts its agent.
+- CADE's terminals define a `claude` shell function (`__cade_wants_mcp`, `claude` in the `cade-resume.sh` template) that runs the real binary with `--mcp-config "$CADE_CLI_MCP_CONFIG"` added. CADE's own launches use `command`, which skips the function, so the flag is never given twice.
+
+The function reaches the shell through a startup file. A terminal asked for as a plain `bash` is spawned as `bash --rcfile ~/.cade/shell/cade-bashrc` (`with_cade_rcfile`, called from `UnixPTY.spawn`); that file sources the user's `~/.bashrc` and then `cade-resume.sh`. Any other shell command (arguments of its own, `zsh`, `wsl`) is left as configured and gets no function.
+
+What the function does with the arguments:
+
+| Typed | Run |
+|---|---|
+| `claude`, `claude --resume`, `claude "a prompt"` | The same with `--mcp-config <path>` after the user's arguments, so a prompt is not taken as a second config |
+| `claude --model x -- "a prompt"` | The flag goes ahead of the `--`, past which nothing is read as an option |
+| `claude mcp list`, `claude update` | Unchanged. A single bare word first is a subcommand, which takes no session options; a one-word prompt is treated the same and gets no config |
+| `claude --mcp-config mine.json`, `claude --strict-mcp-config` | Unchanged: the user chose the servers |
+
+Why a function in CADE's terminals and not a server registered in Claude Code's own config: that config is read by every Claude Code on the machine, in a CADE tab or not, each of which would start a copy of the server. It is the reason Codex gets no servers at all.
+
+Limits: Codex still gets none, however it is started. A shell opened before the startup file existed, or a tab whose shell is not bash, does not have the function. A script that runs `claude` is not an interactive shell and is not affected.
+
 The same wrapper also drives handoff resume-on-exit: when the agent exits in a TTY, it relaunches **seeded** with `Read <brief> and resume…`.
 
 > [!IMPORTANT]

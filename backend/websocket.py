@@ -742,12 +742,14 @@ class ConnectionHandler:
         return self._user_config.behavior.session.auto_resume_handoff
 
     def _prepare_cli_orchestrator_env(self) -> dict[str, str]:
-        """Wire the CLI coding agent to CADE orchestrator MCP."""
-        if (
-            self._kiosk_mode
-            or not self._auto_start_agent
-            or self._config.dummy_mode
-        ):
+        """Wire the CLI coding agent to CADE orchestrator MCP.
+
+        For every tab, whether or not CADE starts its agent: an agent typed
+        into an idle shell is still an agent in a CADE tab, and gets the
+        config through the `claude` function CADE's terminals define (see
+        backend/terminal/agent_launch.py).
+        """
+        if self._kiosk_mode or self._config.dummy_mode:
             return {}
 
         from backend.orchestrator.mcp_config import (

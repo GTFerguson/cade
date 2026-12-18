@@ -1071,3 +1071,142 @@ def test_the_phone_is_shown_the_conversation_of_the_agent_now_running(tmp_path: 
 
     session.conversation_agent = "claude-code"
     assert transcript_mod.session_transcript(session) == (Path("/old/claude.jsonl"), "claude-code")
+
+
+# --- an agent typed by hand gets the tab's MCP servers ----------------------
+
+
+def typed_claude(tmp_path: Path, monkeypatch, typed: str, *, config: bool = True) -> list[str]:
+    """What the real `claude` is run with when `typed` is entered in a CADE shell."""
+    import backend.terminal.agent_launch as launch_mod
+
+    home = tmp_path / "home"
+    home.mkdir(exist_ok=True)
+    log = tmp_path / "args.txt"
+    log.unlink(missing_ok=True)
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    (bin_dir / "claude").write_text(f'#!/bin/sh\nfor a in "$@"; do printf "%s\\n" "$a"; done > {log}\n')
+    (bin_dir / "claude").chmod(0o755)
+    mcp = tmp_path / "mcp.json"
+    mcp.write_text('{"mcpServers": {}}')
+    monkeypatch.setattr(launch_mod, "get_wsl_cade_dir", lambda: home / ".cade")
+    install_resume_script(CLAUDE)
+    env = {"HOME": str(home), "PATH": f"{bin_dir}:{os.environ['PATH']}"}
+    if config:
+        env["CADE_CLI_MCP_CONFIG"] = str(mcp)
+    subprocess.run(
+        ["bash", "--rcfile", str(launch_mod.rcfile_install_path()), "-i", "-c", typed],
+        env=env, cwd=home, check=True, timeout=20, capture_output=True,
+    )
+    return [a.replace(str(mcp), "<cfg>") for a in log.read_text().splitlines()]
+
+
+def test_a_claude_typed_by_hand_gets_the_tabs_mcp_config(tmp_path: Path, monkeypatch):
+    assert typed_claude(tmp_path, monkeypatch, "claude") == ["--mcp-config", "<cfg>"]
+
+
+def test_it_follows_the_users_own_arguments_so_a_prompt_is_not_taken_as_a_config(
+    tmp_path: Path, monkeypatch
+):
+    assert typed_claude(tmp_path, monkeypatch, "claude --resume") == ["--resume", "--mcp-config", "<cfg>"]
+    assert typed_claude(tmp_path, monkeypatch, 'claude "fix the login bug" --model opus') == [
+        "fix the login bug", "--model", "opus", "--mcp-config", "<cfg>",
+    ]
+
+
+def test_it_goes_ahead_of_a_double_dash(tmp_path: Path, monkeypatch):
+    assert typed_claude(tmp_path, monkeypatch, 'claude --model opus -- "fix it now"') == [
+        "--model", "opus", "--mcp-config", "<cfg>", "--", "fix it now",
+    ]
+
+
+def test_a_subcommand_is_left_alone(tmp_path: Path, monkeypatch):
+    assert typed_claude(tmp_path, monkeypatch, "claude mcp list") == ["mcp", "list"]
+    assert typed_claude(tmp_path, monkeypatch, "claude update") == ["update"]
+
+
+def test_a_config_the_user_gave_is_not_added_to(tmp_path: Path, monkeypatch):
+    assert typed_claude(tmp_path, monkeypatch, "claude --mcp-config mine.json") == [
+        "--mcp-config", "mine.json",
+    ]
+    assert typed_claude(tmp_path, monkeypatch, "claude --strict-mcp-config") == ["--strict-mcp-config"]
+
+
+def test_outside_a_tab_with_a_config_claude_runs_as_typed(tmp_path: Path, monkeypatch):
+    assert typed_claude(tmp_path, monkeypatch, "claude --resume", config=False) == ["--resume"]
+
+
+def test_cades_own_launch_does_not_give_the_config_twice(tmp_path: Path, monkeypatch):
+    """CADE's launches run the binary through `command`, past the function."""
+    assert typed_claude(tmp_path, monkeypatch, "__cade_run") == ["--mcp-config", "<cfg>"]
+    assert typed_claude(tmp_path, monkeypatch, "__cade_run_reopened --resume abc") == [
+        "--resume", "abc", "--mcp-config", "<cfg>",
+    ]
+
+
+def test_only_a_plain_bash_is_given_cades_startup_file(tmp_path: Path, monkeypatch):
+    import backend.terminal.agent_launch as launch_mod
+
+    monkeypatch.setattr(launch_mod, "get_wsl_cade_dir", lambda: tmp_path / ".cade")
+    assert launch_mod.with_cade_rcfile(["bash"]) == ["bash"]  # not installed yet
+    install_resume_script(CLAUDE)
+    rc = str(launch_mod.rcfile_install_path())
+
+    assert launch_mod.with_cade_rcfile(["bash"]) == ["bash", "--rcfile", rc]
+    assert launch_mod.with_cade_rcfile(["/usr/bin/bash"]) == ["/usr/bin/bash", "--rcfile", rc]
+    assert launch_mod.with_cade_rcfile(["bash", "--norc"]) == ["bash", "--norc"]
+    assert launch_mod.with_cade_rcfile(["zsh"]) == ["zsh"]
+    assert launch_mod.with_cade_rcfile(["wsl"]) == ["wsl"]
+
+
+@needs_unix_pty
+async def test_a_cade_terminal_runs_the_users_bashrc_and_then_knows_claude(tmp_path: Path, monkeypatch):
+    """Through a real terminal: the shell CADE spawns, a `claude` typed into it."""
+    import backend.terminal.agent_launch as launch_mod
+
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / ".bashrc").write_text("export FROM_USER_BASHRC=yes\n")
+    log = tmp_path / "args.txt"
+    fake_agent(tmp_path / "bin", "claude", log)
+    mcp = tmp_path / "mcp.json"
+    mcp.write_text('{"mcpServers": {}}')
+    monkeypatch.setattr(launch_mod, "get_wsl_cade_dir", lambda: home / ".cade")
+    install_resume_script(CLAUDE)
+    registry = SessionRegistry()
+    try:
+        session, _ = await registry.get_or_create(
+            "tab-1", tmp_path, "bash", TerminalSize(80, 24),
+            pty_env={
+                "HOME": str(home),
+                "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}",
+                "CADE_CLI_MCP_CONFIG": str(mcp),
+            },
+        )
+        await session.pty.write("echo bashrc-$FROM_USER_BASHRC; claude --resume\n")
+
+        assert await wait_for(log.exists)
+        assert log.read_text().split() == ["--resume", "--mcp-config", str(mcp)]
+        assert await wait_for(lambda: "bashrc-yes" in session.get_scrollback())
+    finally:
+        await registry.stop()
+
+
+def test_a_tab_whose_agent_cade_does_not_start_still_gets_the_config(tmp_path: Path, monkeypatch):
+    """Idle shells are where agents get typed by hand."""
+    monkeypatch.delenv("CADE_CLI_ORCHESTRATOR", raising=False)
+    import backend.orchestrator.mcp_config as mcp_mod
+
+    monkeypatch.setattr(mcp_mod, "cli_orchestrator_enabled", lambda: True)
+    monkeypatch.setattr(
+        mcp_mod, "prepare_cli_orchestrator_env",
+        lambda *a, **k: {"CADE_CLI_MCP_CONFIG": "/somewhere/session.json"},
+    )
+    monkeypatch.setattr(mcp_mod, "orchestrator_available", lambda: False)
+    h = handler(tmp_path, user_starts=False)
+    h._kiosk_mode = False
+    h._cli_agent = CLAUDE
+
+    assert h._auto_start_agent is False
+    assert h._prepare_cli_orchestrator_env() == {"CADE_CLI_MCP_CONFIG": "/somewhere/session.json"}

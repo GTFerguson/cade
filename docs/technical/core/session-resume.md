@@ -169,7 +169,7 @@ A remote tab is recreated on resume so that its tunnel and token are set up agai
 - A program other than the agent that was running at shutdown is not restarted. Its output is shown again; the program is not.
 - An agent exited less than `SAVE_INTERVAL` before CADE closed is reopened.
 - A Codex thread that cannot be named is reopened on Codex's picker, not on a guess.
-- The agent is relaunched the way CADE launches agents, not the way it was started: flags typed by hand (a model, a permission mode) are not carried over, and an agent that was started by hand gets CADE's MCP config (`--mcp-config`) when it comes back.
+- The agent is relaunched the way CADE launches agents, not the way it was started: flags typed by hand (a model, a permission mode) are not carried over. It comes back with CADE's MCP config, which an agent typed by hand in a CADE terminal now has from the start ([[agent-orchestration#An agent typed by hand]]).
 - A tab that returns as a shell is not given the old agent's title; only a reopened conversation keeps its name.
 - A backend killed outright leaves terminal output up to `SCROLLBACK_SAVE_INTERVAL` old, and records up to `SAVE_INTERVAL` old.
 - In the agent's own terminal, what the shell showed before the agent started is not shown again when the conversation is reopened.

@@ -224,7 +224,9 @@ class UnixPTY(BasePTY):
             # systemd-run --scope moves itself into the new scope and then
             # execs the command, so the pid, the terminal and the environment
             # are the same as for a direct spawn.
-            argv = pexpect.split_command_line(command)
+            from backend.terminal.agent_launch import with_cade_rcfile
+
+            argv = with_cade_rcfile(pexpect.split_command_line(command))
             # Only wrap a command that can be found. systemd-run always
             # starts, so a mistyped command would otherwise spawn fine and
             # die inside the scope, hiding the error pexpect raises for it.
