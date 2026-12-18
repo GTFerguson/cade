@@ -549,6 +549,22 @@ describe("replying to a finished turn from the queue", () => {
     expect(screen.replyTarget()).toEqual({ id: "f", name: "padarax" });
   });
 
+  it("keeps the card after its reply arrives while the keyboard is still up, for a follow-up", () => {
+    // The composer is in use (keyboard up) though its box is empty: the next
+    // message is for the session just replied to, not for the next card.
+    const other = { ...done, id: "o", name: "airplai", attentionAt: 9 };
+    const { screen } = withTarget([finished, other], {});
+    screen.setComposing(true);
+    screen.replySending("f");
+    screen.replied("f");
+    expect(screen.element.querySelector<HTMLElement>(".quick-draw-card")!.dataset["session"]).toBe("f");
+    expect(screen.replyTarget()).toEqual({ id: "f", name: "padarax" });
+    // Keyboard put away: now the next card is dealt.
+    screen.setComposing(false);
+    expect(screen.element.querySelector<HTMLElement>(".quick-draw-card")!.dataset["session"]).toBe("o");
+    expect(screen.replyTarget()).toEqual({ id: "o", name: "airplai" });
+  });
+
   it("keeps the card being replied to when a more urgent session arrives", () => {
     const { screen, set } = withTarget([finished], {});
     screen.setComposing(true);

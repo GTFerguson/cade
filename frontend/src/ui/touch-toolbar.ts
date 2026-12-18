@@ -57,6 +57,8 @@ export interface TouchToolbarCallbacks {
   onKeyboardChange?: (open: boolean) => void;
   /** The composer started or stopped holding text: a prompt is being written. */
   onComposerChange?: (hasText: boolean) => void;
+  /** The composer took or lost focus. */
+  onComposerFocus?: (focused: boolean) => void;
 }
 
 export class TouchToolbar implements Component {
@@ -66,6 +68,7 @@ export class TouchToolbar implements Component {
   private composerHadText = false;
   private resizeTimer: number | null = null;
   private boundViewportResize: () => void;
+  private note: HTMLElement | null = null;
   private prevVvHeight = 0;
   private keyboardOpen = false;
   private heightObserver: ResizeObserver | null = null;
@@ -127,7 +130,16 @@ export class TouchToolbar implements Component {
       this.reportComposer();
     });
     input.addEventListener("keydown", (e) => this.handleComposerKey(e));
+    input.addEventListener("focus", () => this.callbacks.onComposerFocus?.(true));
+    input.addEventListener("blur", () => this.callbacks.onComposerFocus?.(false));
     this.composer = input;
+
+    // Who the text will go to. The placeholder says it too, but only while
+    // the box is empty: once it holds text nothing else on the bar does.
+    const note = document.createElement("div");
+    note.className = "touch-composer-note";
+    note.hidden = true;
+    this.note = note;
 
     const send = document.createElement("button");
     send.className = "touch-composer-send";
@@ -182,6 +194,7 @@ export class TouchToolbar implements Component {
       keys.appendChild(btn);
     }
 
+    this.toolbar.appendChild(note);
     this.toolbar.appendChild(composerRow);
     this.toolbar.appendChild(keys);
     this.toolbar.classList.add("no-conversation");
@@ -260,6 +273,22 @@ export class TouchToolbar implements Component {
   restoreComposer(text: string): void {
     if (!this.composer || this.composer.value.trim() !== "") return;
     this.setComposerValue(text, false);
+  }
+
+  /**
+   * The line above the composer saying who its text goes to, or, as a
+   * warning, why text was not sent. Null hides it.
+   */
+  setNote(text: string | null, warning = false): void {
+    if (!this.note) return;
+    this.note.hidden = text === null;
+    this.note.textContent = text ?? "";
+    this.note.classList.toggle("warning", warning);
+  }
+
+  /** Whether the on-screen keyboard is up. */
+  isKeyboardOpen(): boolean {
+    return this.keyboardOpen;
   }
 
   /** What the empty composer says it will send to. */

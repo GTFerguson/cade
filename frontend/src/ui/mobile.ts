@@ -23,6 +23,7 @@ import { FileViewer } from "./mobile/file-viewer";
 import { DashboardScreen } from "./mobile/dashboard-screen";
 import { SessionStrip, neighbourTab, workspaceTabs, type StripTab } from "./mobile/session-strip";
 import { QuickDrawScreen, type QueueCardSession } from "./mobile/quick-draw-screen";
+import { ComposerRoute, composerInUse, type ComposerTarget } from "./mobile/composer-route";
 import { drawQueue, queueSummary } from "./mobile/quick-draw";
 import { FileSearch } from "./mobile/file-search";
 import { RecentFiles, recordChange, type RecentChange } from "./mobile/recent-files";
@@ -99,6 +100,9 @@ export class MobileUI implements Component {
   private activeMenu: CommandMenu | null = null;
   /** The queue screen while it shows; a stale one only redraws off screen. */
   private activeQueue: QuickDrawScreen | null = null;
+  private composerRoute = new ComposerRoute();
+  private composerHasText = false;
+  private composerFocused = false;
   private queueCountTimer: ReturnType<typeof setInterval> | null = null;
 
   private strip: SessionStrip | null = null;
@@ -158,9 +162,20 @@ export class MobileUI implements Component {
       },
       onFontStep: (direction) => stepTerminalFontSize(direction),
       onRepaint: () => this.callbacks.onRepaint(),
-      onKeyboardChange: (open) => this.callbacks.setKeyboardOpen(open),
-      // A reply being written holds its card: see QuickDrawScreen.setComposing.
-      onComposerChange: (hasText) => this.activeQueue?.setComposing(hasText),
+      onKeyboardChange: (open) => {
+        this.callbacks.setKeyboardOpen(open);
+        this.tellCardsComposerState();
+      },
+      onComposerChange: (hasText) => {
+        this.composerHasText = hasText;
+        this.composerRoute.textChanged(hasText, this.composerTarget());
+        this.tellCardsComposerState();
+        this.showComposerTarget();
+      },
+      onComposerFocus: (focused) => {
+        this.composerFocused = focused;
+        this.tellCardsComposerState();
+      },
     });
     this.toolbar.initialize();
 
@@ -504,15 +519,45 @@ export class MobileUI implements Component {
    * card that takes a reply.
    */
   private fitToolbar(): void {
-    const queue = this.activeQueue;
-    const onQueue = queue !== null && this.screenManager.current() === queue;
+    const queue = this.topCards();
+    const onQueue = queue !== null;
+    // A screen that has just come to the front has not heard whether the
+    // composer is in use.
+    this.tellCardsComposerState();
+    this.showComposerTarget();
     this.toolbar?.setParts({
       keys: !onQueue,
-      composer: !onQueue || queue.replyTarget() !== null,
+      composer: queue === null || queue.replyTarget() !== null,
       // Only on the terminal itself, and only for a session the backend
       // runs: that is what a conversation is read from.
       conversation: this.screenManager.current() === null && this.activeConversation() !== null,
     });
+  }
+
+  /** The queue or a session's conversation, when that is the screen on top. */
+  private topCards(): QuickDrawScreen | null {
+    const top = this.screenManager.current();
+    return top instanceof QuickDrawScreen ? top : null;
+  }
+
+  /** The session the composer's text would go to if it were sent now. */
+  private composerTarget(): ComposerTarget | null {
+    const cards = this.topCards();
+    if (cards) return cards.replyTarget();
+    const active = this.callbacks.getTabs().find((t) => t.isActive);
+    return active ? { id: active.id, name: active.name } : null;
+  }
+
+  /** Whether a reply is being written, which keeps the card it is for in hand. */
+  private tellCardsComposerState(): void {
+    this.topCards()?.setComposing(
+      composerInUse(this.composerHasText, this.composerFocused, this.toolbar?.isKeyboardOpen() ?? false),
+    );
+  }
+
+  private showComposerTarget(): void {
+    const target = this.composerTarget();
+    this.toolbar?.setNote(target ? `to ${target.name}` : null);
   }
 
   /**
@@ -520,13 +565,32 @@ export class MobileUI implements Component {
    * showing one that takes a reply, and to the active tab otherwise.
    */
   private sendComposed(text: string): void {
-    const queue = this.activeQueue;
-    if (queue && this.screenManager.current() === queue) {
+    const decision = this.composerRoute.decide(this.composerTarget());
+    if (decision.kind === "held") {
+      // The box is emptied once this returns, so the text goes back after.
+      queueMicrotask(() => {
+        this.toolbar?.restoreComposer(text);
+        this.toolbar?.setNote(
+          `not sent: written for ${decision.writtenFor.name}. ` +
+            `Send again to send it to ${decision.showing.name}.`,
+          true,
+        );
+      });
+      this.callbacks.getActiveWs().sendDiagnostic(
+        "reply-held",
+        `written for ${decision.writtenFor.id}, showing ${decision.showing.id}`,
+      );
+      return;
+    }
+    // The screen on top decides, read now: a record of which screen was
+    // last opened can fall behind the screens themselves.
+    const queue = this.topCards();
+    if (queue) {
       // Typed on the queue, text is only ever a reply to the card in hand:
       // never typed into whichever session the phone has open behind it.
       const target = queue.replyTarget();
       if (target) this.replyFromQueue(queue, target.id, text);
-      else this.toolbar?.restoreComposer(text);
+      else queueMicrotask(() => this.toolbar?.restoreComposer(text));
       return;
     }
     // A prompt for the agent goes the way a queue reply does: the backend

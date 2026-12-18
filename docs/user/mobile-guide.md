@@ -50,6 +50,8 @@ Several devices can be attached at once. Everyone sees the same output. The devi
 | A- A+ | Smaller or larger text |
 | ⟳ | Ask the agent's screen to redraw |
 
+A line above the box says which session your text will go to. On the queue, the card you are replying to stays while the keyboard is up, so a follow-up goes to the same session; put the keyboard away to get the next card. If you move to another session with text still in the box, the first send is held and the bar says who it was written for; send again to send it where you are now.
+
 Opening the keyboard no longer shrinks the terminal; it scrolls instead, so the prompt line stays in view.
 
 ## Text size
