@@ -22,20 +22,25 @@ export type PhoneLanding<S> =
 
 /**
  * `savedTabIds` are the tabs this phone had open last time; `live` the
- * backend's sessions, newest activity first. Saved tabs whose session has
- * ended are left behind: reopening one would start a new shell in an old
- * project rather than show an agent.
+ * backend's sessions, newest activity first; `reopenable` the sessions the
+ * backend can bring back with their agent after it stopped. Saved tabs
+ * whose session has ended for good are left behind: reopening one would
+ * start a new shell in an old project rather than show an agent.
  */
 export function phoneLanding<S extends LandingSession>(
   savedTabIds: string[],
   live: S[],
+  reopenable: Iterable<string> = [],
 ): PhoneLanding<S> {
   const alive = live.filter((s) => s.alive);
-  if (alive.length === 0) return null;
+  const back = new Set(reopenable);
 
   const aliveIds = new Set(alive.map((s) => s.id));
-  const keep = savedTabIds.filter((id) => aliveIds.has(id));
+  // A session started from this phone has its only tab here. After the
+  // backend restarts nothing else asks for it, so the phone must.
+  const keep = savedTabIds.filter((id) => aliveIds.has(id) || back.has(id));
   if (keep.length > 0) return { kind: "resume", keep: new Set(keep) };
+  if (alive.length === 0) return null;
 
   return { kind: "attach", session: drawQueue(alive)[0]?.session ?? alive[0]! };
 }

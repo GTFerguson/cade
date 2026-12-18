@@ -842,6 +842,19 @@ class PTYManager:
         except OSError:
             return None
 
+    def foreground(self):
+        """What is running in the terminal (see backend/terminal/foreground.py)."""
+        from backend.terminal.foreground import UNKNOWN, Foreground, describe_foreground
+
+        descriptor = self.handoff_descriptor()
+        if descriptor is None:
+            return Foreground(UNKNOWN)
+        master_fd, pid = descriptor
+        try:
+            return describe_foreground(pid, os.tcgetpgrp(master_fd))
+        except OSError:
+            return Foreground(UNKNOWN)
+
     def shell_cwd(self) -> str | None:
         """The folder the shell is in now, where the platform can say."""
         pid = self.pid

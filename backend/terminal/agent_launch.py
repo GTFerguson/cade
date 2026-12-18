@@ -339,18 +339,25 @@ def build_launch_command(
     just returns to the shell.
 
     ``resume_conversation`` is the id of a conversation the agent already has,
-    which it opens in place of a new one. ``initial_prompt`` then goes into
+    which it opens in place of a new one, or ``PICK_CONVERSATION`` to have the
+    agent offer its conversations. ``initial_prompt`` then goes into
     that conversation, which is wanted for one made empty ahead of the launch
     and not for one being picked up again: the caller leaves it out there. An
     agent with no way to open a conversation by id starts as usual.
     """
+    from backend.terminal.session_store import PICK_CONVERSATION
+
     adapter = adapter_from_descriptor(agent)
-    reopen = adapter.resume_args(resume_conversation) if resume_conversation else None
+    if resume_conversation == PICK_CONVERSATION:
+        conversation: str | None = None
+    else:
+        conversation = resume_conversation
+    reopen = adapter.resume_args(conversation) if resume_conversation else None
     if reopen:
         if initial_prompt:
             reopen = [*reopen, initial_prompt]
         args = " ".join(shlex.quote(a) for a in reopen)
-        direct = adapter.reopen_command(resume_conversation, mcp_config_path, initial_prompt)
+        direct = adapter.reopen_command(conversation, mcp_config_path, initial_prompt)
         run = f"__cade_run_reopened {args}"
         probe = "__cade_run_reopened"
     else:

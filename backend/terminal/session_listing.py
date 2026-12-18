@@ -50,3 +50,38 @@ def describe_sessions(registry: SessionRegistry, agent_id: str) -> list[dict]:
     sessions = [describe_session(s, agent_id) for s in registry.sessions()]
     sessions.sort(key=lambda s: s["lastActivity"], reverse=True)
     return sessions
+
+
+def describe_saved(registry: SessionRegistry) -> list[dict]:
+    """Sessions that were running when the backend last stopped and have not
+    been reopened: each has an agent and a conversation to come back to.
+
+    A session returns when the tab that owned it reconnects. One whose tab
+    is on a device that has not come back (a session started from the phone,
+    looked for at the desk) would otherwise stay gone, with nothing to show
+    that it can be had back.
+    """
+    from pathlib import Path
+
+    from backend.terminal.session_store import get_session_store, resume_plan
+
+    saved = []
+    for record in get_session_store().records():
+        live = registry.get(record.id)
+        if live is not None and live.is_alive():
+            continue
+        plan = resume_plan(record, Path(record.project_path))
+        if plan is None:
+            continue
+        saved.append({
+            "id": record.id,
+            "label": record.label,
+            "labelCustom": record.label_custom,
+            "title": record.agent_title,
+            "group": record.group,
+            "projectPath": record.project_path,
+            "agent": plan.agent,
+            "savedAt": record.updated_at,
+        })
+    saved.sort(key=lambda s: s["savedAt"], reverse=True)
+    return saved

@@ -729,7 +729,11 @@ class ConnectionHandler:
 
     @property
     def _resume_conversation(self) -> str | None:
-        return self._resume_plan.conversation_id if self._resume_plan else None
+        if self._resume_plan is None:
+            return None
+        from backend.terminal.session_store import PICK_CONVERSATION
+
+        return self._resume_plan.conversation_id or PICK_CONVERSATION
 
     @property
     def _auto_resume_handoff(self) -> bool:

@@ -18,6 +18,20 @@ describe("phoneLanding", () => {
     expect(landing).toEqual({ kind: "resume", keep: new Set(["a", "b"]) });
   });
 
+  it("reopens its own tabs the backend can bring back, even with nothing running yet", () => {
+    // After the backend restarts, a session started from this phone has no
+    // other tab anywhere to ask for it.
+    expect(phoneLanding(["mine", "gone"], [], ["mine", "someone-elses"])).toEqual({
+      kind: "resume",
+      keep: new Set(["mine"]),
+    });
+  });
+
+  it("reopens them alongside the tabs that are still running", () => {
+    const landing = phoneLanding(["a", "mine"], [session("a"), session("c")], ["mine"]);
+    expect(landing).toEqual({ kind: "resume", keep: new Set(["a", "mine"]) });
+  });
+
   it("does not reopen a saved tab whose session has ended", () => {
     const landing = phoneLanding(["a"], [session("a", { alive: false }), session("c")]);
     expect(landing).toEqual({ kind: "attach", session: session("c") });

@@ -229,6 +229,21 @@ export interface LiveTerminalInfo {
 }
 
 /** One live PTY session on a backend, as listed for adoption by another device. */
+/**
+ * A session that was running when the backend last stopped and has not been
+ * reopened: opening a tab under its id brings its agent and conversation back.
+ */
+export interface SavedSessionInfo {
+  id: string;
+  label: string | null;
+  labelCustom?: boolean;
+  title?: string | null;
+  group?: string | null;
+  projectPath: string;
+  agent: string;
+  savedAt: number;
+}
+
 export interface LiveSessionInfo {
   id: string;
   label: string | null;

@@ -33,7 +33,7 @@ import { phoneLanding } from "./ui/mobile/landing";
 import { notifyAttention } from "./ui/attention-notify";
 import { tabDisplayName } from "./tabs/session-title";
 import { registerServiceWorker } from "./push";
-import type { AttentionState, LiveSessionInfo } from "./types";
+import type { AttentionState, LiveSessionInfo, SavedSessionInfo } from "./types";
 import { WebSocketClient } from "./platform/websocket";
 import { sessionsToAdopt } from "./tabs/tab-manager";
 import {
@@ -45,7 +45,7 @@ import {
   withoutGroupDef,
   type TabGroupDef,
 } from "./tabs/tab-groups";
-import { attachOptionLabel } from "./ui/splash-attach";
+import { attachOptionLabel, reopenOptionLabel } from "./ui/splash-attach";
 import { ProjectContextImpl, TabBar, TabManager } from "./tabs";
 import { hasConnectedProfileTab } from "./tabs/tab-manager";
 import type { TabState } from "./tabs";
@@ -1253,7 +1253,8 @@ class App {
     if (!this.tabContentContainer) return;
     this.startSplash = new Splash(this.tabContentContainer);
     this.startSplash.setLoading();
-    const landing = phoneLanding(this.tabManager.savedTabIds(), await WebSocketClient.fetchSessionList());
+    const { sessions, saved } = await WebSocketClient.fetchSessions();
+    const landing = phoneLanding(this.tabManager.savedTabIds(), sessions, saved.map((s) => s.id));
     if (!landing) {
       this.startSplash.hide();
       this.startSplash = null;
@@ -1283,7 +1284,9 @@ class App {
       options.push({ label: "RESUME SESSION", action: () => {
         this.startSplash?.setLoading();
         this.startSplashTimeout();
-        this.handleResumeSession();
+        // At the desk this means everything that was running, including
+        // sessions started from another device, whose tabs are not here.
+        this.handleResumeSession(undefined, { withTabless: !MobileUI.isMobile() });
       }});
     }
 
@@ -1311,17 +1314,25 @@ class App {
         this.stopSplashSessionPoll();
         return;
       }
-      const sessions = await WebSocketClient.fetchSessionList();
+      const { sessions, saved } = await WebSocketClient.fetchSessions();
       if (!this.startSplash?.isVisible()) return;
       const live = sessionsToAdopt(sessions, this.tabManager.getTabs().map((t) => t.id));
-      const ids = live.map((s) => s.id).join(",");
+      // Sessions this browser has a saved tab for come back with RESUME
+      // SESSION; the rest are named here, or nothing would show they exist.
+      const mine = new Set(this.tabManager.savedTabIds());
+      const reopen = saved.filter((s) => !mine.has(s.id));
+      const ids = [...live, ...reopen].map((s) => s.id).join(",");
       if (ids === shownIds) return;
       shownIds = ids;
       const attach = live.map((session) => ({
         label: attachOptionLabel(session),
         action: () => this.attachFromSplash(session),
       }));
-      this.startSplash?.setOptions([...attach, ...baseOptions]);
+      const back = reopen.map((session) => ({
+        label: reopenOptionLabel(session),
+        action: () => this.attachFromSplash(session),
+      }));
+      this.startSplash?.setOptions([...attach, ...baseOptions, ...back]);
     };
     void tick();
     this.splashSessionTimer = window.setInterval(() => void tick(), 4000);
@@ -1334,7 +1345,7 @@ class App {
     }
   }
 
-  private attachFromSplash(session: LiveSessionInfo): void {
+  private attachFromSplash(session: LiveSessionInfo | SavedSessionInfo): void {
     this.stopSplashSessionPoll();
     this.startSplash?.setLoading();
     this.startSplashTimeout();
@@ -1491,7 +1502,7 @@ class App {
    * token (stored in the profile, not in tab state) is attached to the
    * WebSocket before connecting.
    */
-  private async handleResumeSession(keep?: Set<string>): Promise<void> {
+  private async handleResumeSession(keep?: Set<string>, opts: { withTabless?: boolean } = {}): Promise<void> {
     this.resumeInProgress = true;
 
     try {
@@ -1545,6 +1556,17 @@ class App {
           if (saved.id === activeBefore) this.tabManager.switchTab(newTab.id);
         } catch (error) {
           console.error("Failed to reconnect remote tab:", error);
+        }
+      }
+      if (opts.withTabless) {
+        const open = new Set(this.tabManager.getTabs().map((t) => t.id));
+        const { saved } = await WebSocketClient.fetchSessions().catch(() => ({ saved: [] }));
+        for (const session of saved) {
+          if (open.has(session.id)) continue;
+          this.tabManager.adoptSession(session.id, session.projectPath, session.label, session.group, {
+            labelCustom: session.labelCustom,
+            title: session.title,
+          });
         }
       }
     } finally {

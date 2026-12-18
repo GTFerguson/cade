@@ -55,11 +55,30 @@ A save changes only the records of running sessions. After a restart the tabs re
 
 A record and its output files are removed when the user ends the session: closing its tab, or the phone's `[end]` (`SessionRegistry.remove`). Records untouched for `RETENTION_SECONDS` are dropped on load, and output files with no record go with them.
 
-### Whether an agent was running
+### What is running, read from the terminal
 
-`PTYManager.shell_in_foreground` (`backend/terminal/pty.py`) asks the terminal which process group is in its foreground and compares it with the shell's. They match while the shell sits at its prompt and differ while anything started from it runs. That is recorded as `agent_running`, so a tab whose agent the user had exited comes back as a shell and not with a conversation they had left.
+Each save asks the terminal what holds it (`PTYManager.foreground`, `backend/terminal/foreground.py`): its foreground process group against the shell's, and the command line of whatever is there.
 
-The check cannot tell an agent from any other foreground program. A tab in which the agent was exited and an editor was open at shutdown has its last conversation reopened.
+| Foreground | Recorded |
+|---|---|
+| The shell, at its prompt | `agent_running` false, once it has stayed there (see below) |
+| A program that is not an agent (an editor, a build) | The same: nothing was running that a conversation could be reopened in |
+| `claude`, `codex` or `cursor-agent` | `agent_running` true, `conversation_agent` that agent, and its conversation where the process names it |
+
+The hooks are not enough on their own. They say which conversation a session has only when they fire and only when the report can be matched to a session. Codex runs every thread on the machine in one background server, so its reports often match none (the log of 18 December 2026 has three "matched no session" in an hour, with five sessions open on one project), and a thread that has not finished a turn has reported nothing. A session can then be running one agent while its record holds only another agent's older conversation, and reopening from that record brings back the wrong one.
+
+The conversation is taken from the process where it can be:
+
+- **Claude Code** keeps `<config dir>/sessions/<pid>.json` for each running process, naming its session and rewritten when the session changes. The config dir is the process's own `CLAUDE_CONFIG_DIR`, so a profile's sessions are found.
+- **Codex** names nothing beside its process. In order: the thread whose name the terminal title shows (`codex_thread_shown`), the thread its notifications bound to the session, the id on a `codex resume <id>` command line, and last the one thread begun in the shell's folder since the process started (`codex_thread_started_since`). That last step leaves out threads other sessions run and threads an agent spawned (`parent_thread_id` in the rollout), and gives nothing unless exactly one fits.
+
+When Codex was running and no thread can be named, the record says so and the tab is reopened on Codex's own picker (`codex resume`).
+
+### A shell at its prompt is believed slowly
+
+Whatever stops the backend may be stopping everything: a logout or a power-off ends the agents and the backend together, and the agents go first. On 18 December 2026 the machine was shut down with two Codex sessions working; they died a fraction of a second before the final save, which found shells at their prompts, recorded both as idle, and brought them back as plain shells. (Claude Code takes longer to die and was still there to be seen.)
+
+So a record that says an agent was running is replaced by one that says it was not only when the terminal has been without an agent for `SAVE_INTERVAL`, and never once the backend has begun to stop (`SessionRegistry._idle_since`, `_stopping`). The cost is the other way round: an agent exited less than `SAVE_INTERVAL` before CADE is closed comes back resumed.
 
 ### What is reopened
 
@@ -72,6 +91,7 @@ The check cannot tell an agent from any other foreground program. A tab in which
 | Claude Code conversation whose transcript file is gone, or a Codex thread with no rollout | Nothing reopened |
 | Claude Code conversation | `claude --resume <transcript file's name>` |
 | Codex thread | `codex resume <thread id>` |
+| Codex was running, thread unknown or its rollout gone | `codex resume`, Codex's own list to pick from |
 | Cursor chat | `cursor-agent --resume <chat id>` |
 
 A record that names one conversation but not which agent reported last (a session started by a build that did not note it) is taken to belong to that conversation's agent.
@@ -116,6 +136,16 @@ A returning tab puts the view back in two steps (`restoreView`, `applyPendingVie
 
 File-tree expansion, the open file and the pane widths were already kept per project; see [[frontend-architecture#UI Session Persistence]].
 
+### Sessions with no tab on this device
+
+A session returns when the tab that owned it reconnects under its id. A session started from the phone has its only tab on the phone, and the phone used to drop saved tabs whose session was not running, so after a restart nothing asked for it and it stayed gone.
+
+`GET /api/sessions` now also returns `saved`: the records that have something to reopen and no running session (`describe_saved`, `backend/terminal/session_listing.py`).
+
+- **Phone:** `phoneLanding` keeps the phone's saved tabs that are running or in that list.
+- **Desk:** `RESUME SESSION` brings back the browser's own tabs and then opens a tab for every listed session it has none for (`handleResumeSession` with `withTabless`). At the desk, resuming means everything that was running on the machine. A reload after an upgrade does not do this.
+- **Start screen:** sessions in the list that this browser has no saved tab for are offered as `REOPEN <name> · <agent>`.
+
 ### Remote tabs
 
 A remote tab is recreated on resume so that its tunnel and token are set up again (`handleResumeSession`). It now keeps its id, name, agent, handoff and view (`TabManager.createRemoteTab`'s `saved` argument). The id is the session id on the remote backend: under a new one that backend could neither attach the tab to a session still running nor reopen one that had stopped.
@@ -131,6 +161,8 @@ A remote tab is recreated on resume so that its tunnel and token are set up agai
 ## Boundaries
 
 - A program other than the agent that was running at shutdown is not restarted. Its output is shown again; the program is not.
+- An agent exited less than `SAVE_INTERVAL` before CADE closed is reopened.
+- A Codex thread that cannot be named is reopened on Codex's picker, not on a guess.
 - A backend killed outright leaves terminal output up to `SCROLLBACK_SAVE_INTERVAL` old, and records up to `SAVE_INTERVAL` old.
 - In the agent's own terminal, what the shell showed before the agent started is not shown again when the conversation is reopened.
 - A Cursor started by hand in a tab, or relaunched by a handoff, is in a chat CADE did not make; the tab reopens the chat CADE made, or none.
@@ -154,7 +186,7 @@ Run on 2026-12-17 outside the test suites:
 | Codex 0.178.0 | `codex resume <id>` on a throwaway thread | Earlier reply shown |
 | Cursor | `cursor-agent create-chat`, then `cursor-agent --resume <id> --approve-mcps` | A chat id in under a second; the launch was accepted but stopped at Cursor's login prompt, so the reopened chat itself was not seen |
 
-Not yet run in the installed desktop app. Remote tabs are covered by unit tests only; no remote backend was available.
+First run in the installed app on 18 December 2026, after a machine shutdown. Five Claude Code sessions came back on their own conversations (each tab's relaunch id checked against its conversation's title). Two Codex sessions came back as shells and a session started from the phone did not come back; the three sections above on reading the terminal, believing a prompt slowly, and sessions with no tab are the fixes, covered by tests and not yet seen through a second shutdown. Remote tabs are covered by unit tests only; no remote backend was available.
 
 ## See Also
 

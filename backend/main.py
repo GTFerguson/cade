@@ -980,9 +980,10 @@ def create_app(config: Config | None = None) -> FastAPI:
 
         With `screens`, each session waiting on input carries its agent's
         screen, for the phone's queue (see backend/terminal/screen.py).
+        `saved` lists the sessions that can be reopened and are not running.
         """
         from backend.terminal.screen import attach_screens
-        from backend.terminal.session_listing import describe_sessions
+        from backend.terminal.session_listing import describe_saved, describe_sessions
         from backend.terminal.sessions import get_registry
 
         cfg = get_config()
@@ -992,7 +993,10 @@ def create_app(config: Config | None = None) -> FastAPI:
         sessions = describe_sessions(registry, cfg.cli_agent.adapter_id)
         if screens:
             await attach_screens(registry, sessions)
-        return JSONResponse({"sessions": sessions})
+        import asyncio
+
+        saved = await asyncio.to_thread(describe_saved, registry)
+        return JSONResponse({"sessions": sessions, "saved": saved})
 
     # The phone's queue answers and replies over HTTP rather than its
     # sockets: a phone's sockets die while it sleeps and take seconds to come

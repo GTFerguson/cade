@@ -462,6 +462,57 @@ class SessionRegistry:
         self._session_max_age = session_max_age
         self._cleanup_task: asyncio.Task | None = None
         self._lock = asyncio.Lock()
+        # When each session's terminal was first seen without an agent in it,
+        # and whether the backend has begun to stop (see save_sessions).
+        self._idle_since: dict[str, float] = {}
+        self._stopping = False
+
+    def _note_foreground(self, session: PTYSession, terminal: "TerminalState", now: float) -> bool | None:
+        """Whether an agent holds the session's terminal, noting which one
+        and which conversation on the session while it does.
+
+        Read from the terminal, not from what the agents' hooks last said:
+        see backend/terminal/foreground.py. None where it cannot be read.
+        """
+        from backend.terminal.attention import bind_codex_thread, current_title
+        from backend.terminal.foreground import (
+            AGENT,
+            UNKNOWN,
+            claude_transcript,
+            codex_thread_started_since,
+        )
+        from backend.terminal.transcript import codex_thread_shown
+
+        if not terminal.pty.is_alive():
+            return False
+        seen = terminal.pty.foreground()
+        if seen.kind == UNKNOWN:
+            return None
+        if seen.kind != AGENT:
+            return False
+        session.conversation_agent = seen.agent
+        if seen.agent == "claude-code" and seen.conversation:
+            if not session.transcript_path or Path(session.transcript_path).stem != seen.conversation:
+                transcript = claude_transcript(seen.conversation, seen.config_dir)
+                if transcript is not None:
+                    session.transcript_path = str(transcript)
+        elif seen.agent == "codex":
+            others = [s for s in self._sessions.values() if s is not session]
+            taken = {s.codex_thread_id for s in others if s.codex_thread_id}
+            cwd = terminal.pty.shell_cwd() or str(session.project_path)
+            title = current_title(session)
+            # The title is what the terminal shows now; the command line
+            # says what it was started on; a thread begun since it started
+            # is the last resort for one that has no name yet.
+            thread = (title and codex_thread_shown(title, Path(cwd))) or None
+            if thread in taken:
+                thread = None
+            thread = thread or session.codex_thread_id or seen.conversation
+            if thread is None and seen.started_at is not None:
+                thread = codex_thread_started_since(seen.started_at, cwd, taken)
+            if thread and thread != session.codex_thread_id:
+                bind_codex_thread(list(self._sessions.values()), session, thread)
+        return True
 
     async def start(self) -> None:
         """Start the registry background tasks."""
@@ -500,16 +551,28 @@ class SessionRegistry:
 
         store = get_session_store()
         now = time.time()
+        if final:
+            self._stopping = True
         records = []
         for session in self._sessions.values():
             terminal = session.get_terminal(SessionKey.CLAUDE)
             if terminal is None or not session.id:
                 continue
-            if terminal.pty.is_alive():
-                at_prompt = terminal.pty.shell_in_foreground()
-                running = None if at_prompt is None else not at_prompt
+            running = self._note_foreground(session, terminal, now)
+            if running is False:
+                # A shell at its prompt is believed only once it has stayed
+                # there, and never while the backend is stopping. Whatever
+                # stops the backend may be stopping everything (a logout, a
+                # power-off): the agents die a moment before this runs, and
+                # taken at its word the terminal would record every one of
+                # them as a shell nobody was using.
+                first = self._idle_since.setdefault(session.id, now)
+                settled = not self._stopping and now - first >= SAVE_INTERVAL
+                prior = store.get(session.id)
+                if not settled and prior is not None and prior.agent_running:
+                    continue
             else:
-                running = False
+                self._idle_since.pop(session.id, None)
             records.append(record_for(session, running))
         try:
             store.put_all(records)

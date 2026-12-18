@@ -29,6 +29,7 @@ import type {
   FileDiffMessage,
   FileListMessage,
   LiveSessionInfo,
+  SavedSessionInfo,
   PongMessage,
   PtySizeMessage,
   SessionAttentionMessage,
@@ -974,10 +975,15 @@ export class WebSocketClient extends BaseWSClient {
 
   /** Fetch the live sessions on this backend over HTTP, for callers without a socket. */
   static async fetchSessionList(): Promise<LiveSessionInfo[]> {
+    return (await WebSocketClient.fetchSessions()).sessions;
+  }
+
+  /** The backend's running sessions, and those it can reopen (none from an older backend). */
+  static async fetchSessions(): Promise<{ sessions: LiveSessionInfo[]; saved: SavedSessionInfo[] }> {
     const res = await fetch(`${apiBase()}/api/sessions`, { credentials: "include" });
-    if (!res.ok) return [];
-    const body = (await res.json()) as { sessions?: LiveSessionInfo[] };
-    return body.sessions ?? [];
+    if (!res.ok) return { sessions: [], saved: [] };
+    const body = (await res.json()) as { sessions?: LiveSessionInfo[]; saved?: SavedSessionInfo[] };
+    return { sessions: body.sessions ?? [], saved: body.saved ?? [] };
   }
 
   /** Tab group definitions held by the backend this page is served from. */

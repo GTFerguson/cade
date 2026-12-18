@@ -23,9 +23,17 @@ sys.path.insert(0, str(PROJECT_ROOT))
 
 from backend import upgrade  # noqa: E402
 from backend.models import TerminalSize  # noqa: E402
+from backend.terminal import session_store  # noqa: E402
 from backend.terminal.sessions import SessionRegistry  # noqa: E402
 
 SHELL = "bash --norc --noprofile"
+
+# This runs as its own process, outside the test suite's fixtures: without
+# this a stopping registry writes its sessions into the developer's real
+# ~/.cade/sessions.json, where they were later offered for reopening.
+session_store._store = session_store.SessionStore(
+    Path(os.environ.get("CADE_TEST_STORE_DIR") or __import__("tempfile").mkdtemp(prefix="cade-driver-"))
+)
 
 
 async def _wait_for(predicate, timeout: float = 10.0) -> None:

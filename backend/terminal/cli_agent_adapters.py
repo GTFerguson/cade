@@ -95,16 +95,17 @@ class CliCodingAgentAdapter(Protocol):
         """Bash snippet that populates the ``mcp`` array in the resume wrapper."""
         ...
 
-    def resume_args(self, conversation_id: str) -> list[str] | None:
+    def resume_args(self, conversation_id: str | None) -> list[str] | None:
         """Arguments that make the agent reopen a conversation it already has.
 
-        None for an agent that cannot be told which conversation to reopen.
+        With no id, the arguments that make it offer its conversations to
+        pick from. None when the agent cannot do what is asked.
         """
         ...
 
     def reopen_command(
         self,
-        conversation_id: str,
+        conversation_id: str | None,
         mcp_config_path: str | Path | None = None,
         prompt: str | None = None,
     ) -> str:
@@ -190,16 +191,16 @@ class ClaudeCodeAdapter:
     def shell_mcp_array_assignment(self) -> str:
         return 'mcp=(--mcp-config "$CADE_CLI_MCP_CONFIG")'
 
-    def resume_args(self, conversation_id: str) -> list[str] | None:
-        return ["--resume", conversation_id]
+    def resume_args(self, conversation_id: str | None) -> list[str] | None:
+        return ["--resume", conversation_id] if conversation_id else ["--resume"]
 
     def reopen_command(
         self,
-        conversation_id: str,
+        conversation_id: str | None,
         mcp_config_path: str | Path | None = None,
         prompt: str | None = None,
     ) -> str:
-        parts = [shlex.quote(self.command), "--resume", shlex.quote(conversation_id)]
+        parts = [shlex.quote(self.command), *(shlex.quote(a) for a in self.resume_args(conversation_id))]
         if mcp_config_path:
             parts.extend(["--mcp-config", shlex.quote(str(mcp_config_path))])
         if prompt:
@@ -349,16 +350,16 @@ class CodexAdapter:
     def shell_mcp_array_assignment(self) -> str:
         return "mcp=()"  # MCP servers are in config.toml, no CLI args needed
 
-    def resume_args(self, conversation_id: str) -> list[str] | None:
-        return ["resume", conversation_id]
+    def resume_args(self, conversation_id: str | None) -> list[str] | None:
+        return ["resume", conversation_id] if conversation_id else ["resume"]
 
     def reopen_command(
         self,
-        conversation_id: str,
+        conversation_id: str | None,
         mcp_config_path: str | Path | None = None,
         prompt: str | None = None,
     ) -> str:
-        parts = [shlex.quote(self.command), "resume", shlex.quote(conversation_id)]
+        parts = [shlex.quote(self.command), *(shlex.quote(a) for a in self.resume_args(conversation_id))]
         if prompt:
             parts.append(shlex.quote(prompt))
         return " ".join(parts)
@@ -470,15 +471,19 @@ class CursorAdapter:
     def shell_mcp_array_assignment(self) -> str:
         return "mcp=(--approve-mcps)"
 
-    def resume_args(self, conversation_id: str) -> list[str] | None:
-        return ["--resume", conversation_id]
+    def resume_args(self, conversation_id: str | None) -> list[str] | None:
+        # Without the chat CADE made there is nothing to name; Cursor's own
+        # "latest chat" could be any tab's.
+        return ["--resume", conversation_id] if conversation_id else None
 
     def reopen_command(
         self,
-        conversation_id: str,
+        conversation_id: str | None,
         mcp_config_path: str | Path | None = None,
         prompt: str | None = None,
     ) -> str:
+        if not conversation_id:
+            return self.direct_command(prompt, mcp_config_path)
         parts = [shlex.quote(self.command), "--approve-mcps", "--resume", shlex.quote(conversation_id)]
         if prompt:
             parts.append(shlex.quote(prompt))

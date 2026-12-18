@@ -26,6 +26,10 @@ logger = logging.getLogger(__name__)
 
 STORE_FILE_NAME = "sessions.json"
 
+# Stands for "let the agent offer its conversations" where a conversation id
+# is passed along as text.
+PICK_CONVERSATION = "?"
+
 # A record nobody has reopened in this long is dropped: its tab is gone from
 # every browser that could ask for it, and the file should not grow for ever.
 RETENTION_SECONDS = 30 * 24 * 3600
@@ -80,7 +84,9 @@ class ResumePlan:
     """The agent to start and the conversation to reopen in it."""
 
     agent: str
-    conversation_id: str
+    # None: the agent was running but nothing says which conversation it
+    # had, so it is started on its own list of conversations to pick from.
+    conversation_id: str | None
 
 
 def record_for(session, agent_running: bool | None) -> SessionRecord:
@@ -156,12 +162,18 @@ def resume_plan(record: SessionRecord | None, project_path: Path) -> ResumePlan 
     if Path(record.project_path) != project_path:
         return None
     agent = record.conversation_agent or _only_conversation(record)
-    if agent == "codex" and record.codex_thread_id:
+    if agent == "codex":
         from backend.terminal.transcript import find_codex_rollout
 
-        if find_codex_rollout(record.codex_thread_id) is None:
-            return None
-        return ResumePlan("codex", record.codex_thread_id)
+        thread = record.codex_thread_id
+        if thread and find_codex_rollout(thread) is not None:
+            return ResumePlan("codex", thread)
+        # Codex was running here and its thread is not known, or is gone.
+        # Its own picker is honest about that; another agent's older
+        # conversation, which may also be on record for the tab, is not.
+        if record.conversation_agent == "codex" and record.agent_running:
+            return ResumePlan("codex", None)
+        return None
     if agent == "claude-code" and record.transcript_path:
         transcript = Path(record.transcript_path)
         if not transcript.is_file():
@@ -311,6 +323,9 @@ class SessionStore:
 
     def get(self, session_id: str) -> SessionRecord | None:
         return self._load().get(session_id)
+
+    def records(self) -> list[SessionRecord]:
+        return list(self._load().values())
 
     def put_all(self, records: list[SessionRecord]) -> None:
         """Save these records, leaving every other session's record alone.

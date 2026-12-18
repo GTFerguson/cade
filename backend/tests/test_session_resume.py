@@ -152,13 +152,24 @@ def test_the_agent_heard_from_last_is_the_one_reopened(tmp_path: Path, monkeypat
     assert resume_plan(record, tmp_path) == ResumePlan("codex", "thread-9")
 
 
-def test_a_codex_thread_with_no_rollout_reopens_nothing(tmp_path: Path, monkeypatch):
+def test_codex_with_no_thread_to_name_is_started_on_its_own_picker(tmp_path: Path, monkeypatch):
+    """Codex was running, and nothing says which thread: its picker is
+    honest about that. The tab's older Claude Code conversation is not."""
     import backend.terminal.transcript as transcript_mod
 
     monkeypatch.setattr(transcript_mod, "find_codex_rollout", lambda thread: None)
-    record = claude_record(tmp_path, conversation_agent="codex", codex_thread_id="thread-9")
+    unknown = claude_record(tmp_path, conversation_agent="codex")
+    gone = claude_record(tmp_path, conversation_agent="codex", codex_thread_id="thread-9")
 
-    assert resume_plan(record, tmp_path) is None
+    assert resume_plan(unknown, tmp_path) == ResumePlan("codex", None)
+    assert resume_plan(gone, tmp_path) == ResumePlan("codex", None)
+
+
+def test_the_picker_is_what_gets_typed_when_no_conversation_is_named():
+    cmd = build_launch_command(None, CODEX, resume_conversation=store_mod.PICK_CONVERSATION)
+
+    assert "__cade_run_reopened resume;" in cmd
+    assert "else codex resume; fi" in cmd
 
 
 # --- the command ------------------------------------------------------------
@@ -190,6 +201,15 @@ def test_a_prompt_goes_into_a_conversation_made_ahead_of_the_launch():
 
     assert "__cade_run_reopened --resume chat-12345 'Read the brief';" in cmd
     assert "cursor-agent --approve-mcps --resume chat-12345 'Read the brief'" in cmd
+
+
+def standin_agent(bin_dir: Path, name: str) -> Path:
+    """A program that stays in the foreground under an agent's name."""
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    script = bin_dir / name
+    script.write_text("#!/bin/sh\nsleep 600\n")
+    script.chmod(0o755)
+    return script
 
 
 def fake_agent(bin_dir: Path, name: str, log: Path) -> None:
@@ -284,9 +304,9 @@ async def test_stopping_the_backend_records_which_sessions_had_something_running
     busy, _ = await registry.get_or_create("busy", tmp_path, "bash --norc", TerminalSize(80, 24))
     idle, _ = await registry.get_or_create("idle", tmp_path, "bash --norc", TerminalSize(80, 24))
     busy.transcript_path = "/somewhere/abc.jsonl"
-    busy.conversation_agent = "claude-code"
     busy.label = "billing"
-    await busy.pty.write("sleep 30\n")
+    standin_agent(tmp_path / "bin", "claude")
+    await busy.pty.write(f"{tmp_path / 'bin' / 'claude'}\n")
     assert await wait_for(lambda: busy.pty.shell_in_foreground() is False)
     assert await wait_for(lambda: idle.pty.shell_in_foreground() is True)
 
@@ -733,3 +753,248 @@ async def test_the_connection_recreates_the_second_terminal_from_what_was_saved(
         assert store_mod.RESTORED_MARKER in manual.get_scrollback()
     finally:
         await registry.stop()
+
+
+# --- what is running, read from the terminal --------------------------------
+
+
+@needs_unix_pty
+async def test_the_terminal_names_the_agent_running_in_it(tmp_path: Path):
+    from backend.terminal import foreground as fg
+
+    claude = standin_agent(tmp_path / "bin", "claude")
+    codex = standin_agent(tmp_path / "bin", "codex")
+    registry = SessionRegistry()
+    session, _ = await registry.get_or_create("tab-1", tmp_path, "bash --norc", TerminalSize(80, 24))
+    pty = session.pty
+    try:
+        assert await wait_for(lambda: pty.foreground().kind == fg.SHELL)
+
+        await pty.write(f"{claude}\n")
+        assert await wait_for(lambda: pty.foreground().agent == "claude-code")
+
+        await pty.write("\x03")
+        assert await wait_for(lambda: pty.foreground().kind == fg.SHELL)
+        await pty.write(f"{codex} resume 01a28697-d0e7-70a3-aa45-ff0f18114083\n")
+        assert await wait_for(lambda: pty.foreground().agent == "codex")
+        assert pty.foreground().conversation == "01a28697-d0e7-70a3-aa45-ff0f18114083"
+
+        await pty.write("\x03")
+        assert await wait_for(lambda: pty.foreground().kind == fg.SHELL)
+        await pty.write("sleep 30\n")
+        assert await wait_for(lambda: pty.foreground().kind == fg.OTHER)
+    finally:
+        await registry.stop()
+
+
+@needs_unix_pty
+async def test_a_program_that_is_not_an_agent_does_not_bring_the_old_conversation_back(tmp_path: Path):
+    """The agent was exited and an editor left open: nothing was running
+    that a conversation could be reopened in."""
+    registry = SessionRegistry()
+    session, _ = await registry.get_or_create("tab-1", tmp_path, "bash --norc", TerminalSize(80, 24))
+    session.transcript_path = "/somewhere/abc.jsonl"
+    session.conversation_agent = "claude-code"
+    await session.pty.write("sleep 30\n")
+    assert await wait_for(lambda: session.pty.shell_in_foreground() is False)
+
+    await registry.stop()
+
+    assert store_mod.get_session_store().get("tab-1").agent_running is False
+
+
+@needs_unix_pty
+async def test_the_conversation_is_the_one_the_running_claude_has_open(tmp_path: Path):
+    """Whatever the hooks last said: here they named a conversation the
+    session has since left (/clear, /resume), or named none at all."""
+    config = tmp_path / "claude-config"
+    transcript = config / "projects" / "proj" / "11111111-2222-3333-4444-555555555555.jsonl"
+    transcript.parent.mkdir(parents=True)
+    transcript.write_text("{}\n")
+    (config / "sessions").mkdir()
+    claude = standin_agent(tmp_path / "bin", "claude")
+    registry = SessionRegistry()
+    session, _ = await registry.get_or_create(
+        "tab-1", tmp_path, "bash --norc", TerminalSize(80, 24),
+        pty_env={"CLAUDE_CONFIG_DIR": str(config)},
+    )
+    session.transcript_path = "/somewhere/older-conversation.jsonl"
+    try:
+        await session.pty.write(f"{claude}\n")
+        assert await wait_for(lambda: session.pty.foreground().agent == "claude-code")
+        pid = session.pty.foreground().pid
+        (config / "sessions" / f"{pid}.json").write_text(
+            '{"pid": %d, "sessionId": "11111111-2222-3333-4444-555555555555"}' % pid
+        )
+
+        registry.save_sessions()
+
+        record = store_mod.get_session_store().get("tab-1")
+        assert record.transcript_path == str(transcript)
+        assert record.conversation_agent == "claude-code"
+        assert record.agent_running is True
+    finally:
+        await registry.stop()
+
+
+@needs_unix_pty
+async def test_codex_running_where_claude_ran_before_is_what_gets_reopened(tmp_path: Path, monkeypatch):
+    """A tab whose record holds an older Claude Code conversation, now
+    running Codex on a thread nothing has reported."""
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex-home"))
+    transcript = tmp_path / "old-claude.jsonl"
+    transcript.write_text("{}\n")
+    codex = standin_agent(tmp_path / "bin", "codex")
+    registry = SessionRegistry()
+    session, _ = await registry.get_or_create("tab-1", tmp_path, "bash --norc", TerminalSize(80, 24))
+    session.transcript_path = str(transcript)
+    session.conversation_agent = "claude-code"
+    await session.pty.write(f"{codex}\n")
+    assert await wait_for(lambda: session.pty.foreground().agent == "codex")
+
+    await registry.stop()
+
+    record = store_mod.get_session_store().get("tab-1")
+    assert record.conversation_agent == "codex"
+    assert resume_plan(record, tmp_path) == ResumePlan("codex", None)
+
+
+# --- a backend stopped along with everything else ---------------------------
+
+
+@needs_unix_pty
+async def test_agents_killed_as_the_machine_shuts_down_are_still_recorded_as_running(tmp_path: Path):
+    """A logout or power-off stops the agents and the backend together, and
+    the agents go first: the last save finds shells at their prompts."""
+    claude = standin_agent(tmp_path / "bin", "claude")
+    registry = SessionRegistry()
+    session, _ = await registry.get_or_create("tab-1", tmp_path, "bash --norc", TerminalSize(80, 24))
+    session.transcript_path = "/somewhere/abc.jsonl"
+    await session.pty.write(f"{claude}\n")
+    assert await wait_for(lambda: session.pty.foreground().agent == "claude-code")
+    registry.save_sessions()
+    assert store_mod.get_session_store().get("tab-1").agent_running is True
+
+    await session.pty.write("\x03")
+    assert await wait_for(lambda: session.pty.shell_in_foreground() is True)
+    await registry.stop()
+
+    record = store_mod.get_session_store().get("tab-1")
+    assert record.agent_running is True
+    assert record.conversation_agent == "claude-code"
+
+
+@needs_unix_pty
+async def test_an_agent_the_user_exited_is_recorded_once_the_shell_has_stayed_at_its_prompt(
+    tmp_path: Path, monkeypatch
+):
+    import backend.terminal.sessions as sessions_mod
+
+    monkeypatch.setattr(sessions_mod, "SAVE_INTERVAL", 0.3)
+    claude = standin_agent(tmp_path / "bin", "claude")
+    registry = SessionRegistry()
+    session, _ = await registry.get_or_create("tab-1", tmp_path, "bash --norc", TerminalSize(80, 24))
+    try:
+        await session.pty.write(f"{claude}\n")
+        assert await wait_for(lambda: session.pty.foreground().agent == "claude-code")
+        registry.save_sessions()
+        await session.pty.write("\x03")
+        assert await wait_for(lambda: session.pty.shell_in_foreground() is True)
+
+        registry.save_sessions()
+        assert store_mod.get_session_store().get("tab-1").agent_running is True
+
+        await asyncio.sleep(0.4)
+        registry.save_sessions()
+        assert store_mod.get_session_store().get("tab-1").agent_running is False
+    finally:
+        await registry.stop()
+
+
+# --- a Codex thread nothing has reported -------------------------------------
+
+
+def write_rollout(home: Path, thread: str, cwd: Path, created: float, parent: str | None = None) -> None:
+    from datetime import datetime, timezone
+
+    stamp = datetime.fromtimestamp(created, timezone.utc).isoformat().replace("+00:00", "Z")
+    folder = home / "sessions" / "2026" / "12" / "18"
+    folder.mkdir(parents=True, exist_ok=True)
+    payload = {"id": thread, "cwd": str(cwd)}
+    if parent:
+        payload["parent_thread_id"] = parent
+    import json
+
+    (folder / f"rollout-2026-12-18T00-00-00-{thread}.jsonl").write_text(
+        json.dumps({"timestamp": stamp, "type": "session_meta", "payload": payload}) + "\n"
+    )
+
+
+A = "01a28697-d0e7-70a3-aa45-ff0f18114083"
+B = "01a286a4-70f7-7171-bf87-3054f2215e08"
+C = "01a2869e-6c2a-77f2-b8e9-6aecd674f689"
+
+
+def test_the_one_thread_begun_since_codex_started_is_its_thread(tmp_path: Path, monkeypatch):
+    from backend.terminal.foreground import codex_thread_started_since
+
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+    now = time.time()
+    write_rollout(tmp_path, A, tmp_path, now - 60)
+    write_rollout(tmp_path, C, tmp_path / "elsewhere", now - 60)
+
+    assert codex_thread_started_since(now - 120, str(tmp_path), set()) == A
+
+
+def test_a_thread_an_agent_spawned_is_never_a_tabs_thread(tmp_path: Path, monkeypatch):
+    """A subagent's rollout sits beside its parent's; no terminal runs it."""
+    from backend.terminal.foreground import codex_thread_started_since
+
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+    now = time.time()
+    write_rollout(tmp_path, A, tmp_path, now - 60)
+    write_rollout(tmp_path, B, tmp_path, now - 30, parent=A)
+
+    assert codex_thread_started_since(now - 120, str(tmp_path), set()) == A
+
+
+def test_no_thread_is_guessed_when_more_than_one_fits_or_another_tab_has_it(tmp_path: Path, monkeypatch):
+    from backend.terminal.foreground import codex_thread_started_since
+
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+    now = time.time()
+    write_rollout(tmp_path, A, tmp_path, now - 60)
+    assert codex_thread_started_since(now - 120, str(tmp_path), {A}) is None
+    # Begun before this Codex started: one it resumed, or another tab's.
+    assert codex_thread_started_since(now - 10, str(tmp_path), set()) is None
+    write_rollout(tmp_path, C, tmp_path, now - 50)
+    assert codex_thread_started_since(now - 120, str(tmp_path), set()) is None
+
+
+# --- sessions whose tab is on a device that has not come back ---------------
+
+
+async def test_a_session_that_can_be_reopened_is_listed_until_it_is_running(tmp_path: Path):
+    """Started from the phone, looked for at the desk: nothing there asks
+    for it by id, so the listing is the only sign it can be had back."""
+    from backend.terminal.session_listing import describe_saved
+
+    store = store_mod.get_session_store()
+    store.put_all([
+        claude_record(tmp_path, id="back", label="Review court feedback", group="work"),
+        claude_record(tmp_path, id="idle", agent_running=False),
+    ])
+    registry = SessionRegistry()
+
+    listed = describe_saved(registry)
+    assert [s["id"] for s in listed] == ["back"]
+    assert listed[0]["label"] == "Review court feedback"
+    assert listed[0]["agent"] == "claude-code"
+    assert listed[0]["projectPath"] == str(tmp_path)
+
+    await registry.get_or_create("back", tmp_path, "bash --norc", TerminalSize(80, 24))
+    try:
+        assert describe_saved(registry) == []
+    finally:
+        await registry.stop()
+
