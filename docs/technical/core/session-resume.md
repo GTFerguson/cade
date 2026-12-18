@@ -72,6 +72,10 @@ The conversation is taken from the process where it can be:
 - **Claude Code** keeps `<config dir>/sessions/<pid>.json` for each running process, naming its session and rewritten when the session changes. The config dir is the process's own `CLAUDE_CONFIG_DIR`, so a profile's sessions are found.
 - **Codex** names nothing beside its process. In order: the thread whose name the terminal title shows (`codex_thread_shown`), the thread its notifications bound to the session, the id on a `codex resume <id>` command line, and last the one thread begun in the shell's folder since the process started (`codex_thread_started_since`). That last step leaves out threads other sessions run and threads an agent spawned (`parent_thread_id` in the rollout), and gives nothing unless exactly one fits.
 
+The agent is looked for in the whole foreground group, not only at its head: started through a wrapper script that does not exec it, the agent is a child of the script.
+
+The same reading decides which conversation a phone is shown for a session (`session_transcript`, `backend/terminal/transcript.py`). A tab that went from Claude Code to Codex used to be shown Claude Code's old conversation for good, over a card whose replies went to Codex; with Codex in the terminal and no thread to name, it is shown none.
+
 When Codex was running and no thread can be named, the record says so and the tab is reopened on Codex's own picker (`codex resume`).
 
 ### A shell at its prompt is believed slowly
@@ -146,6 +150,8 @@ A session returns when the tab that owned it reconnects under its id. A session 
 - **Desk:** `RESUME SESSION` brings back the browser's own tabs and then opens a tab for every listed session it has none for (`handleResumeSession` with `withTabless`). At the desk, resuming means everything that was running on the machine. A reload after an upgrade does not do this.
 - **Start screen:** sessions in the list that this browser has no saved tab for are offered as `REOPEN <name> · <agent>`.
 
+A session nobody reopens is offered for `OFFER_SECONDS`, so tabs abandoned by starting afresh do not pile up on the start screen or all return at the next resume. Its own tab can reopen it for as long as the record is kept.
+
 ### Remote tabs
 
 A remote tab is recreated on resume so that its tunnel and token are set up again (`handleResumeSession`). It now keeps its id, name, agent, handoff and view (`TabManager.createRemoteTab`'s `saved` argument). The id is the session id on the remote backend: under a new one that backend could neither attach the tab to a session still running nor reopen one that had stopped.
@@ -163,6 +169,8 @@ A remote tab is recreated on resume so that its tunnel and token are set up agai
 - A program other than the agent that was running at shutdown is not restarted. Its output is shown again; the program is not.
 - An agent exited less than `SAVE_INTERVAL` before CADE closed is reopened.
 - A Codex thread that cannot be named is reopened on Codex's picker, not on a guess.
+- The agent is relaunched the way CADE launches agents, not the way it was started: flags typed by hand (a model, a permission mode) are not carried over, and an agent that was started by hand gets CADE's MCP config (`--mcp-config`) when it comes back.
+- A tab that returns as a shell is not given the old agent's title; only a reopened conversation keeps its name.
 - A backend killed outright leaves terminal output up to `SCROLLBACK_SAVE_INTERVAL` old, and records up to `SAVE_INTERVAL` old.
 - In the agent's own terminal, what the shell showed before the agent started is not shown again when the conversation is reopened.
 - A Cursor started by hand in a tab, or relaunched by a handoff, is in a chat CADE did not make; the tab reopens the chat CADE made, or none.
@@ -171,7 +179,7 @@ A remote tab is recreated on resume so that its tunnel and token are set up agai
 
 ## Configuration
 
-Nothing is configurable. `SAVE_INTERVAL`, `SCROLLBACK_SAVE_INTERVAL` and `CLEANUP_INTERVAL` are constants in `backend/terminal/sessions.py`; `RETENTION_SECONDS` and `REFRESH_SECONDS` in `backend/terminal/session_store.py`; `NEW_CONVERSATION_TIMEOUT` in `backend/terminal/cli_agent_adapters.py`.
+Nothing is configurable. `SAVE_INTERVAL`, `SCROLLBACK_SAVE_INTERVAL` and `CLEANUP_INTERVAL` are constants in `backend/terminal/sessions.py`; `RETENTION_SECONDS`, `OFFER_SECONDS` and `REFRESH_SECONDS` in `backend/terminal/session_store.py`; `NEW_CONVERSATION_TIMEOUT` in `backend/terminal/cli_agent_adapters.py`.
 
 ## Verification
 

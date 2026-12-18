@@ -369,7 +369,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     logger.info("CADE shutting down")
     # First, while every shell is still up: whoever stops the backend may not
     # wait for the rest of this to finish.
-    registry.save_sessions()
+    registry.save_sessions(final=True)
     await pull_requests.stop()
     await session_contexts.stop()
 

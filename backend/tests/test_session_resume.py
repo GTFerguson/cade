@@ -998,3 +998,76 @@ async def test_a_session_that_can_be_reopened_is_listed_until_it_is_running(tmp_
     finally:
         await registry.stop()
 
+
+
+def test_a_session_nobody_reopened_for_days_stops_being_offered(tmp_path: Path):
+    from backend.terminal.session_listing import describe_saved
+
+    old = time.time() - store_mod.OFFER_SECONDS - 60
+    store_mod.get_session_store().put_all([claude_record(tmp_path, id="stale", updated_at=old)])
+
+    assert describe_saved(SessionRegistry()) == []
+    # Its own tab can still reopen it.
+    assert resume_plan(store_mod.get_session_store().get("stale"), tmp_path) is not None
+
+
+@needs_unix_pty
+async def test_an_agent_started_through_a_wrapper_script_is_still_seen(tmp_path: Path):
+    """The wrapper leads the terminal's foreground group; the agent is its child."""
+    claude = standin_agent(tmp_path / "bin", "claude")
+    wrapper = tmp_path / "bin" / "cc"
+    wrapper.write_text(f"#!/bin/sh\n{claude}\necho done\n")
+    wrapper.chmod(0o755)
+    registry = SessionRegistry()
+    session, _ = await registry.get_or_create("tab-1", tmp_path, "bash --norc", TerminalSize(80, 24))
+    try:
+        await session.pty.write(f"{wrapper}\n")
+
+        assert await wait_for(lambda: session.pty.foreground().agent == "claude-code")
+    finally:
+        await registry.stop()
+
+
+@needs_unix_pty
+async def test_a_tab_back_as_a_shell_is_not_named_after_the_agent_that_left(tmp_path: Path):
+    record = claude_record(tmp_path, agent_running=False, agent_title="Fix billing")
+    registry = SessionRegistry()
+    try:
+        shell, _ = await registry.get_or_create(
+            "tab-1", tmp_path, "bash --norc", TerminalSize(80, 24), saved=record,
+        )
+        reopened, _ = await registry.get_or_create(
+            "tab-2", tmp_path, "bash --norc", TerminalSize(80, 24),
+            saved=claude_record(tmp_path, id="tab-2", agent_title="Fix billing"),
+            resume_conversation="abc",
+        )
+
+        assert shell.agent_title is None
+        assert reopened.agent_title == "Fix billing"
+    finally:
+        await registry.stop()
+
+
+def test_the_phone_is_shown_the_conversation_of_the_agent_now_running(tmp_path: Path, monkeypatch):
+    """A tab that went from Claude Code to Codex: its card must not show
+    Claude Code's old conversation over replies that go to Codex."""
+    from types import SimpleNamespace
+
+    import backend.terminal.transcript as transcript_mod
+
+    rollout = tmp_path / "rollout.jsonl"
+    rollout.write_text("{}\n")
+    monkeypatch.setattr(transcript_mod, "find_codex_rollout", lambda thread: rollout)
+    monkeypatch.setattr(transcript_mod, "codex_thread_shown", lambda title, path: None)
+    session = SimpleNamespace(
+        transcript_path="/old/claude.jsonl", codex_thread_id="thread-9",
+        conversation_agent="codex", agent_title=None, project_path=tmp_path,
+    )
+
+    assert transcript_mod.session_transcript(session) == (rollout, "codex")
+
+    session.codex_thread_id = None
+    assert transcript_mod.session_transcript(session) is None
+
+    session.conversation_agent = "claude-code"
+    assert transcript_mod.session_transcript(session) == (Path("/old/claude.jsonl"), "claude-code")

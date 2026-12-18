@@ -699,7 +699,7 @@ class SessionRegistry:
             mcp_config_path=(pty_env or {}).get("CADE_CLI_MCP_CONFIG"),
         )
         if saved is not None:
-            restore_into(session, saved)
+            restore_into(session, saved, reopening=resume_conversation is not None)
         terminal = session.add_terminal(SessionKey.CLAUDE, pty)
         if restore_scrollback:
             self.replay_saved_output(session, SessionKey.CLAUDE)
@@ -848,6 +848,7 @@ class SessionRegistry:
             if session is not None:
                 await self._close_session(session)
                 logger.info("Removed session: %s", session_id)
+        self._idle_since.pop(session_id, None)
         # The user ended it, so there is nothing to reopen.
         from backend.terminal.session_store import get_session_store
 

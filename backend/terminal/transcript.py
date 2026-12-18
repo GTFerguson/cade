@@ -488,7 +488,12 @@ def session_transcript(session, others: list | None = None) -> tuple[Path, str] 
     `others` are the live sessions: a thread one of them is known to run is
     not guessed for this one from its title.
     """
-    if session.transcript_path:
+    # A tab can have run both agents. The one in its terminal now decides
+    # (see backend/terminal/foreground.py): a tab that went from Claude Code
+    # to Codex was otherwise shown Claude Code's old conversation for good,
+    # under a card whose replies went to Codex.
+    running_codex = getattr(session, "conversation_agent", None) == "codex"
+    if session.transcript_path and not running_codex:
         return Path(session.transcript_path), "claude-code"
     if not session.codex_thread_id:
         title = session.agent_title

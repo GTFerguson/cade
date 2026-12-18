@@ -63,12 +63,17 @@ def describe_saved(registry: SessionRegistry) -> list[dict]:
     """
     from pathlib import Path
 
-    from backend.terminal.session_store import get_session_store, resume_plan
+    import time
+
+    from backend.terminal.session_store import OFFER_SECONDS, get_session_store, resume_plan
 
     saved = []
+    oldest = time.time() - OFFER_SECONDS
     for record in get_session_store().records():
         live = registry.get(record.id)
         if live is not None and live.is_alive():
+            continue
+        if record.updated_at < oldest:
             continue
         plan = resume_plan(record, Path(record.project_path))
         if plan is None:

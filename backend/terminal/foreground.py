@@ -64,10 +64,31 @@ def _cmdline(pid: int) -> list[str]:
 
 def _agent_of(argv: list[str]) -> str | None:
     for word in argv[:2]:
-        agent = _PROGRAMS.get(os.path.basename(word))
+        name = os.path.basename(word)
+        # A launcher script keeps its extension: `node .../codex.js`.
+        agent = _PROGRAMS.get(name) or _PROGRAMS.get(name.rsplit(".", 1)[0])
         if agent:
             return agent
     return None
+
+
+def _group_members(pgid: int) -> list[int]:
+    """Every process in a process group."""
+    members = []
+    try:
+        entries = os.listdir("/proc")
+    except OSError:
+        return members
+    for entry in entries:
+        if not entry.isdigit():
+            continue
+        try:
+            stat = Path(f"/proc/{entry}/stat").read_text()
+            if int(stat.rsplit(")", 1)[1].split()[2]) == pgid:
+                members.append(int(entry))
+        except (OSError, ValueError, IndexError):
+            continue
+    return members
 
 
 def _environ(pid: int, name: str) -> str | None:
@@ -124,21 +145,31 @@ def describe_foreground(shell_pid: int, foreground_pgid: int) -> Foreground:
     """What holds a terminal whose shell is `shell_pid`."""
     if foreground_pgid == shell_pid:
         return Foreground(SHELL)
-    argv = _cmdline(foreground_pgid)
+    pid = foreground_pgid
+    argv = _cmdline(pid)
     agent = _agent_of(argv)
     if agent is None:
-        return Foreground(OTHER, pid=foreground_pgid)
-    config_dir = _environ(foreground_pgid, "CLAUDE_CONFIG_DIR") if agent == "claude-code" else None
+        # The group's leader is usually the agent. Started through a wrapper
+        # script that does not exec it, the agent is further down the group.
+        for member in _group_members(foreground_pgid):
+            argv = _cmdline(member)
+            agent = _agent_of(argv)
+            if agent is not None:
+                pid = member
+                break
+        else:
+            return Foreground(OTHER, pid=foreground_pgid)
+    config_dir = _environ(pid, "CLAUDE_CONFIG_DIR") if agent == "claude-code" else None
     conversation = _resume_argument(argv)
     if agent == "claude-code":
         # The file is the truth; the command line only says how it started.
-        conversation = _claude_conversation(foreground_pgid, config_dir) or conversation
+        conversation = _claude_conversation(pid, config_dir) or conversation
     return Foreground(
         AGENT,
         agent=agent,
-        pid=foreground_pgid,
+        pid=pid,
         conversation=conversation,
-        started_at=_started_at(foreground_pgid),
+        started_at=_started_at(pid),
         config_dir=config_dir,
     )
 

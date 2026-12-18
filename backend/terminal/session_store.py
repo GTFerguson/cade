@@ -36,6 +36,10 @@ RETENTION_SECONDS = 30 * 24 * 3600
 SCROLLBACK_DIR_NAME = "scrollback"
 # Session ids and terminal keys become file names.
 _SAFE_NAME = re.compile(r"[A-Za-z0-9_-]{1,80}")
+# How long a session nobody has reopened is still offered for reopening. It
+# is listed on every device's start screen and brought back by RESUME
+# SESSION at the desk; past this it is only reopened by its own tab.
+OFFER_SECONDS = 3 * 24 * 3600
 # How stale a record's time may get while nothing else about it changes.
 REFRESH_SECONDS = 24 * 3600
 
@@ -114,7 +118,7 @@ def record_for(session, agent_running: bool | None) -> SessionRecord:
     )
 
 
-def restore_into(session, record: SessionRecord) -> None:
+def restore_into(session, record: SessionRecord, reopening: bool = True) -> None:
     """Give a recreated session what its predecessor had learned.
 
     The agent reports its conversation only when it next does something, so
@@ -129,7 +133,11 @@ def restore_into(session, record: SessionRecord) -> None:
         session.conversation_agent = record.conversation_agent
     session.saved_cwds = dict(record.cwds or {})
     session.restore_scrollback = True
-    if session.agent_title is None:
+    # The old agent's title names the session only if that agent is coming
+    # back. On a tab returning as a shell it would name it after work that
+    # has ended, and a Codex started there later is matched to its thread by
+    # this title.
+    if reopening and session.agent_title is None:
         session.agent_title = record.agent_title
     if session.handoff is None:
         session.handoff = record.handoff
