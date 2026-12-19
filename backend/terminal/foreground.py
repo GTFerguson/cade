@@ -241,3 +241,80 @@ def _rollout_origin(rollout: Path) -> tuple[float | None, bool]:
         return created, bool(payload.get("parent_thread_id"))
     except (OSError, ValueError, AttributeError, TypeError):
         return None, False
+
+
+def codex_thread_for(
+    title: str | None,
+    cwd: str,
+    on_command_line: str | None,
+    bound: str | None,
+    started_at: float | None,
+    others: dict[str, str | None],
+) -> str | None:
+    """The thread the Codex in a terminal has open.
+
+    `title` is what the terminal shows now, `bound` what the session was
+    last known to run, `others` the threads other sessions hold, each with
+    that session's title.
+
+    The title decides when it names a thread. A session's earlier binding
+    outlives the thread being closed, and two tabs reopened in each other's
+    place kept each other's threads and would have been swapped back at the
+    next restart (19 December 2026). Thread names are not unique (a task
+    run every week keeps its name), so among threads of the same name the
+    one on the command line, then the one still bound, then the one written
+    to since this Codex started is taken.
+    """
+    from backend.terminal.attention import title_names_thread
+    from backend.terminal.transcript import _codex_thread_names, find_codex_rollout
+
+    def held_elsewhere(thread: str) -> bool:
+        """Another session holds it and shows it, so it is not ours to take."""
+        if thread not in others:
+            return False
+        their_title = others[thread]
+        name = names.get(thread)
+        return bool(their_title and name and title_names_thread(their_title, name))
+
+    names = _codex_thread_names()
+    named: dict[str, Path] = {}
+    if title:
+        for thread, name in names.items():
+            if not title_names_thread(title, name):
+                continue
+            rollout = find_codex_rollout(thread)
+            if rollout is not None:
+                named[thread] = rollout
+
+    if named:
+        choice: str | None = None
+        if on_command_line in named:
+            choice = on_command_line
+        elif bound in named:
+            choice = bound
+        else:
+            active = []
+            if started_at is not None:
+                for thread, rollout in named.items():
+                    try:
+                        if rollout.stat().st_mtime >= started_at:
+                            active.append(thread)
+                    except OSError:
+                        continue
+            if len(active) == 1:
+                choice = active[0]
+            elif len(named) == 1:
+                choice = next(iter(named))
+        return None if choice is None or held_elsewhere(choice) else choice
+
+    # The title names no thread: one too new to have a name, whose title is
+    # the folder. What the session was bound to still stands unless the
+    # title shows it is another thread's.
+    if title and bound and names.get(bound) and not title_names_thread(title, names[bound]):
+        bound = None
+    for thread in (on_command_line, bound):
+        if thread and not held_elsewhere(thread):
+            return thread
+    if started_at is not None:
+        return codex_thread_started_since(started_at, cwd, set(others))
+    return None

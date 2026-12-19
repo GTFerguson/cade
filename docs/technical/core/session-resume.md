@@ -70,7 +70,7 @@ The hooks are not enough on their own. They say which conversation a session has
 The conversation is taken from the process where it can be:
 
 - **Claude Code** keeps `<config dir>/sessions/<pid>.json` for each running process, naming its session and rewritten when the session changes. The config dir is the process's own `CLAUDE_CONFIG_DIR`, so a profile's sessions are found.
-- **Codex** names nothing beside its process. In order: the thread whose name the terminal title shows (`codex_thread_shown`), the thread its notifications bound to the session, the id on a `codex resume <id>` command line, and last the one thread begun in the shell's folder since the process started (`codex_thread_started_since`). That last step leaves out threads other sessions run and threads an agent spawned (`parent_thread_id` in the rollout), and gives nothing unless exactly one fits.
+- **Codex** names nothing beside its process, so its thread is worked out (`codex_thread_for`). The terminal's title decides when it names a thread: a session's earlier binding outlives the thread being closed, and two tabs reopened in each other's place kept each other's threads and would have been swapped back at the next restart (seen on 19 December 2026 in the records of two live tabs). Thread names are not unique, since a task run every week keeps its name, so among threads of the title's name the one on a `codex resume <id>` command line is taken, then the one still bound, then the one whose rollout has been written to since this Codex started. A thread another session holds and shows is never taken from it. When the title names no thread (one too new to have a name), the binding stands unless the title shows it belongs to another thread, and last comes the one thread begun in the shell's folder since the process started (`codex_thread_started_since`), which leaves out threads an agent spawned (`parent_thread_id` in the rollout). Where nothing fits exactly, the session is left with no thread: known to be wrong is worse than unknown.
 
 The agent is looked for in the whole foreground group, not only at its head: started through a wrapper script that does not exec it, the agent is a child of the script.
 
@@ -193,6 +193,8 @@ Run on 2026-12-17 outside the test suites:
 | Claude Code 2.1.351 | `claude --resume <id> --mcp-config <file>` on a throwaway conversation, from its own folder and from the parent folder | Earlier reply shown both times; the title is the program name until the next turn |
 | Codex 0.178.0 | `codex resume <id>` on a throwaway thread | Earlier reply shown |
 | Cursor | `cursor-agent create-chat`, then `cursor-agent --resume <id> --approve-mcps` | A chat id in under a second; the launch was accepted but stopped at Cursor's login prompt, so the reopened chat itself was not seen |
+
+The fixes below were committed on 18 December but not installed, so the shutdown that night ran the old build and lost its three Codex sessions the same way; they were installed on 19 December.
 
 First run in the installed app on 18 December 2026, after a machine shutdown. Five Claude Code sessions came back on their own conversations (each tab's relaunch id checked against its conversation's title). Two Codex sessions came back as shells and a session started from the phone did not come back; the three sections above on reading the terminal, believing a prompt slowly, and sessions with no tab are the fixes, covered by tests and not yet seen through a second shutdown. Remote tabs are covered by unit tests only; no remote backend was available.
 

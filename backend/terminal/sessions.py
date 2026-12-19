@@ -479,9 +479,8 @@ class SessionRegistry:
             AGENT,
             UNKNOWN,
             claude_transcript,
-            codex_thread_started_since,
+            codex_thread_for,
         )
-        from backend.terminal.transcript import codex_thread_shown
 
         if not terminal.pty.is_alive():
             return False
@@ -497,21 +496,26 @@ class SessionRegistry:
                 if transcript is not None:
                     session.transcript_path = str(transcript)
         elif seen.agent == "codex":
-            others = [s for s in self._sessions.values() if s is not session]
-            taken = {s.codex_thread_id for s in others if s.codex_thread_id}
-            cwd = terminal.pty.shell_cwd() or str(session.project_path)
-            title = current_title(session)
-            # The title is what the terminal shows now; the command line
-            # says what it was started on; a thread begun since it started
-            # is the last resort for one that has no name yet.
-            thread = (title and codex_thread_shown(title, Path(cwd))) or None
-            if thread in taken:
-                thread = None
-            thread = thread or session.codex_thread_id or seen.conversation
-            if thread is None and seen.started_at is not None:
-                thread = codex_thread_started_since(seen.started_at, cwd, taken)
-            if thread and thread != session.codex_thread_id:
-                bind_codex_thread(list(self._sessions.values()), session, thread)
+            others = {
+                s.codex_thread_id: current_title(s)
+                for s in self._sessions.values()
+                if s is not session and s.codex_thread_id
+            }
+            thread = codex_thread_for(
+                current_title(session),
+                terminal.pty.shell_cwd() or str(session.project_path),
+                seen.conversation,
+                session.codex_thread_id,
+                seen.started_at,
+                others,
+            )
+            if thread != session.codex_thread_id:
+                if thread:
+                    bind_codex_thread(list(self._sessions.values()), session, thread)
+                else:
+                    # Known to be wrong is worse than unknown: reopened, the
+                    # tab would come back in another tab's thread.
+                    session.codex_thread_id = None
         return True
 
     async def start(self) -> None:

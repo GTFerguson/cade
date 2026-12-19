@@ -1210,3 +1210,77 @@ def test_a_tab_whose_agent_cade_does_not_start_still_gets_the_config(tmp_path: P
 
     assert h._auto_start_agent is False
     assert h._prepare_cli_orchestrator_env() == {"CADE_CLI_MCP_CONFIG": "/somewhere/session.json"}
+
+
+# --- which thread a Codex tab has open ---------------------------------------
+
+
+def codex_home(tmp_path: Path, monkeypatch, threads: dict[str, tuple[str, float]]) -> None:
+    """A Codex home with named threads, each last written `age` seconds ago."""
+    import json
+
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+    now = time.time()
+    lines = []
+    for thread, (name, age) in threads.items():
+        write_rollout(tmp_path, thread, tmp_path, now - 86400)
+        rollout = next((tmp_path / "sessions").rglob(f"*{thread}.jsonl"))
+        os.utime(rollout, (now - age, now - age))
+        lines.append(json.dumps({"id": thread, "thread_name": name}))
+    (tmp_path / "session_index.jsonl").write_text("\n".join(lines) + "\n")
+
+
+def test_two_tabs_reopened_in_each_others_place_take_the_threads_they_show(tmp_path: Path, monkeypatch):
+    """Each still bound to the thread it had before: the title is what is on
+    screen, and the old binding would swap them back at the next restart."""
+    from backend.terminal.foreground import codex_thread_for
+
+    codex_home(tmp_path, monkeypatch, {A: ("Clarify steals classifier", 10), B: ("Rewire attribution", 10)})
+
+    first = codex_thread_for("Clarify steals classifier | airplai", str(tmp_path), None, B, time.time() - 300,
+                             {A: "Rewire attribution | airplai"})
+    second = codex_thread_for("Rewire attribution | airplai", str(tmp_path), None, None, time.time() - 300,
+                              {A: "Clarify steals classifier | airplai"})
+
+    assert (first, second) == (A, B)
+
+
+def test_among_threads_of_one_name_the_one_being_written_to_is_taken(tmp_path: Path, monkeypatch):
+    """A task run every week keeps its name; only one of them is open here."""
+    from backend.terminal.foreground import codex_thread_for
+
+    codex_home(tmp_path, monkeypatch, {
+        A: ("Review court calibration", 7 * 86400),
+        B: ("Review court calibration", 86400),
+        C: ("Review court calibration", 5),
+    })
+
+    assert codex_thread_for("Review court calibration | airplai", str(tmp_path), None, None,
+                            time.time() - 600, {}) == C
+    # Still bound to one of that name: it stands.
+    assert codex_thread_for("Review court calibration | airplai", str(tmp_path), None, B,
+                            time.time() - 600, {}) == B
+    # None of them touched since this Codex started: nothing is guessed.
+    assert codex_thread_for("Review court calibration | airplai", str(tmp_path), None, None,
+                            time.time() - 2, {}) is None
+
+
+def test_a_thread_another_tab_is_showing_is_not_taken_from_it(tmp_path: Path, monkeypatch):
+    from backend.terminal.foreground import codex_thread_for
+
+    codex_home(tmp_path, monkeypatch, {A: ("Clarify steals classifier", 10)})
+
+    assert codex_thread_for("Clarify steals classifier | airplai", str(tmp_path), None, None,
+                            time.time() - 300, {A: "Clarify steals classifier | airplai"}) is None
+
+
+def test_a_binding_the_title_contradicts_is_dropped_not_kept(tmp_path: Path, monkeypatch):
+    """The tab shows a thread too new to be named; it is not the named one
+    it was bound to."""
+    from backend.terminal.foreground import codex_thread_for
+
+    codex_home(tmp_path, monkeypatch, {A: ("Clarify steals classifier", 9999)})
+
+    assert codex_thread_for("Some other work | airplai", str(tmp_path), None, A, time.time() - 5, {}) is None
+    # With no title to go on, the binding stands.
+    assert codex_thread_for(None, str(tmp_path), None, A, time.time() - 5, {}) == A
