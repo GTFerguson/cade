@@ -1,7 +1,16 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TouchToolbar } from "../touch-toolbar";
-import { ARRIVAL_MARK_MS, CARD_SETTLE_MS, FOCUS_REFRESH_MS, QuickDrawScreen, type QueueCardSession } from "./quick-draw-screen";
+import {
+  ARRIVAL_MARK_MS,
+  CARD_SETTLE_MS,
+  FOCUS_REFRESH_MS,
+  QuickDrawScreen,
+  openQuestions,
+  queuedQuestions,
+  type HistoryMessage,
+  type QueueCardSession,
+} from "./quick-draw-screen";
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
@@ -1035,5 +1044,106 @@ describe("a question Codex asked in the conversation", () => {
     expect(screen.element.querySelector(".quick-draw-choice")).toBeNull();
     expect(onReplyTarget).not.toHaveBeenCalledWith({ id: "q", name: "airplai" });
     expect(screen.element.querySelectorAll(".quick-draw-answer")).toHaveLength(2);
+  });
+});
+
+describe("a question Codex queued while it carries on working", () => {
+  // Codex 0.179 queues what its question tool asks and keeps working; the
+  // questions are back in the conversation, under whatever it did since.
+  // Screens drawn in a scratch session on 19 Dec 2026.
+  const waiting: QueueCardSession = {
+    id: "q", name: "airplai", agent: "codex", attention: "input", attentionKind: "permission",
+    attentionAt: 7, message: "Waiting for approval",
+  };
+  const queuedScreen = (count: string) => [
+    "    ▸ Running sleep 45",
+    "",
+    "• Working (21s • esc to interrupt) · 1 background terminal running",
+    "",
+    "• Queued follow-up inputs",
+    `  ? ${count} · 12s`,
+    "    shift+← to answer",
+    "",
+    "› Ask Codex to do anything",
+  ];
+  const colour = { title: "Which colour?", options: ["Red", "Green"] };
+  const size = { title: "Which size?", options: ["S", "L"] };
+  const name = { title: "What name?", options: [] };
+  const working: HistoryMessage = {
+    role: "tool", text: "sleep 45",
+    tool: { name: "exec", title: "sleep 45", detail: null, command: "sleep 45", status: "running", output: null, diff: null, todos: null },
+  };
+
+  function card(messages: HistoryMessage[], lines: string[]) {
+    const onReply = vi.fn();
+    const onReplyTarget = vi.fn();
+    const screen = new QuickDrawScreen({
+      getSessions: () => [{ ...waiting, screen: lines }],
+      onGoTo: vi.fn(),
+      onAnswer: vi.fn(),
+      onBack: vi.fn(),
+      requestRefresh: vi.fn(),
+      requestMessages: () => true,
+      onReply,
+      onReplyTarget,
+    });
+    screen.render();
+    screen.setMessages({ sessionId: "q", start: 0, total: messages.length, messages });
+    return { screen, onReply, onReplyTarget };
+  }
+
+  it("finds the question under the work done since it was asked", () => {
+    const messages: HistoryMessage[] = [{ role: "assistant", text: "Which colour?", questions: [colour] }, working];
+    expect(queuedQuestions(messages, queuedScreen("1 question"))).toEqual([colour]);
+    // The conversation no longer ends on the question, so nothing else finds it.
+    expect(openQuestions(messages, queuedScreen("1 question"))).toBeNull();
+    expect(queuedQuestions(messages, ["› Ask Codex to do anything"])).toBeNull();
+    expect(queuedQuestions(messages, null)).toBeNull();
+  });
+
+  it("offers its choices, takes a typed answer and says it is a question", () => {
+    const { screen, onReply, onReplyTarget } = card(
+      [{ role: "assistant", text: "Which colour?", questions: [colour] }, working],
+      queuedScreen("1 question"),
+    );
+    expect(screen.element.querySelector(".quick-draw-message")?.textContent).toBe("Which colour?");
+    expect(screen.element.querySelector(".quick-draw-card .quick-draw-status")?.getAttribute("title")).toBe("has a question");
+    expect(screen.element.querySelector(".quick-draw-screen")).toBeNull();
+    expect(onReplyTarget).toHaveBeenLastCalledWith({ id: "q", name: "airplai" });
+    const choices = [...screen.element.querySelectorAll<HTMLElement>(".quick-draw-choice")];
+    expect(choices.map((c) => c.dataset["choice"])).toEqual(["Red", "Green"]);
+    settle();
+    choices[0]!.click();
+    expect(onReply).toHaveBeenCalledWith("q", "Red");
+  });
+
+  it("deals several questions one at a time, the first unanswered first", () => {
+    const asked: HistoryMessage = { role: "assistant", text: "Two things", questions: [colour, size] };
+    const first = card([asked, working], queuedScreen("2 questions"));
+    expect(first.screen.element.querySelector(".quick-draw-message")?.textContent).toBe("Which colour?");
+    expect([...first.screen.element.querySelectorAll<HTMLElement>(".quick-draw-choice")].map((c) => c.dataset["choice"])).toEqual(["Red", "Green"]);
+
+    const answered: HistoryMessage = { role: "user", text: "Green", answers: ["Which colour?"] };
+    expect(queuedQuestions([asked, working, answered], queuedScreen("1 question"))).toEqual([size]);
+  });
+
+  it("leaves out questions asked earlier that the queue no longer holds", () => {
+    const messages: HistoryMessage[] = [
+      { role: "assistant", text: "Which colour?", questions: [colour] },
+      { role: "user", text: "never mind that, carry on" },
+      { role: "assistant", text: "What name?", questions: [name] },
+      working,
+    ];
+    expect(queuedQuestions(messages, queuedScreen("1 question"))).toEqual([name]);
+  });
+
+  it("reads the open answerer's place among the questions", () => {
+    const asked: HistoryMessage = { role: "assistant", text: "Three things", questions: [colour, size, name] };
+    const answerer = (place: string[]) => [
+      "• Queued follow-up inputs", "", ...place, "  Which size?", "", "  › 1. S", "    2. L", "    3. Other", "",
+      "  enter submit   ^] skip   shift+→ main prompt   shift+← next question",
+    ];
+    expect(queuedQuestions([asked, working], answerer(["  2 of 3"]))).toEqual([size, name]);
+    expect(queuedQuestions([asked, working], answerer([]))).toEqual([name]);
   });
 });

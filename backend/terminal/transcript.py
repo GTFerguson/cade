@@ -15,6 +15,7 @@ import difflib
 import json
 import logging
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -49,13 +50,18 @@ class TranscriptMessage:
     # Codex marks a reply as "commentary" (a note while it works) or final.
     phase: str | None = None
     # Questions Codex put to the user in this message, each a title and the
-    # options it offered (possibly none): answered by the user's next prompt.
+    # options it offered (possibly none).
     questions: list[dict] | None = field(default=None, compare=False)
+    # The titles of the questions this user message answers, when it is an
+    # answer given in Codex's answerer and not a prompt.
+    answers: list[str] | None = field(default=None, compare=False)
 
     def to_dict(self) -> dict:
         d: dict = {"role": self.role, "text": self.text}
         if self.questions:
             d["questions"] = self.questions
+        if self.answers:
+            d["answers"] = self.answers
         if self.tool is not None:
             d["tool"] = self.tool
         if self.phase:
@@ -66,8 +72,10 @@ class TranscriptMessage:
 def _codex_questions(item: dict) -> list[dict] | None:
     """The questions a Codex message asks (its `request_user_input_async` tool).
 
-    Codex shows them in the conversation and carries on or ends its turn;
-    there is no dialog to pick from, and the user's next prompt answers.
+    Codex shows them in the conversation and carries on or ends its turn.
+    While it carries on they wait in a queue with their own answerer (see
+    backend/terminal/reply.py); once the turn has ended the user's next
+    prompt answers them.
     """
     asked = item.get("questions")
     if not isinstance(asked, list):
@@ -82,6 +90,37 @@ def _codex_questions(item: dict) -> list[dict] | None:
             "options": [o for o in options if isinstance(o, str)] if isinstance(options, list) else [],
         })
     return questions or None
+
+
+# An answer given in Codex's answerer reaches the agent as a user message
+# wrapping a JSON list, one entry per question answered.
+_QUESTION_REPLY = re.compile(
+    r"^\s*<send_user_message_question_reply>(.*)</send_user_message_question_reply>\s*$", re.DOTALL
+)
+
+
+def _codex_answer(text: str) -> TranscriptMessage | None:
+    """The user's answers to questions Codex asked, when `text` carries them."""
+    m = _QUESTION_REPLY.match(text)
+    if not m:
+        return None
+    try:
+        replies = json.loads(m.group(1))
+    except ValueError:
+        return None
+    if not isinstance(replies, list):
+        return None
+    answered = [
+        r for r in replies
+        if isinstance(r, dict) and isinstance(r.get("question"), str) and isinstance(r.get("answer"), str)
+    ]
+    if not answered:
+        return None
+    return TranscriptMessage(
+        "user",
+        _clip("\n\n".join(r["answer"] for r in answered)),
+        answers=[r["question"] for r in answered],
+    )
 
 
 def _clip(text: str) -> str:
@@ -254,6 +293,9 @@ def _codex_item(item: dict) -> list[TranscriptMessage]:
     kind = item.get("type")
     if kind == "UserMessage":
         text = _codex_text(item.get("content"))
+        answer = _codex_answer(text)
+        if answer is not None:
+            return [answer]
         if not text.strip() or _is_wrapper(text):
             return []
         return [TranscriptMessage("user", _clip(text))]

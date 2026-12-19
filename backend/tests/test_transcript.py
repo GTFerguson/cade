@@ -214,6 +214,27 @@ class TestCodexQuestions:
         ]
         assert "questions" not in messages[1].to_dict()
 
+    def test_an_answer_given_in_the_answerer_names_the_question_it_answers(self):
+        # As Codex 0.179 wrote it, 19 December 2026.
+        reply = (
+            "<send_user_message_question_reply>\n"
+            '[{"answer":"Green","question":"Which colour?",'
+            '"questionItemId":"[\\"request_user_input_async\\",\\"call_1\\",0]"}]\n'
+            "</send_user_message_question_reply>"
+        )
+        answered = item({"type": "UserMessage", "content": [{"type": "text", "text": reply}]})
+        prompt = item({"type": "UserMessage", "content": [{"type": "text", "text": "carry on"}]})
+        messages = parse_codex(jl(answered, prompt))
+        assert messages[0].to_dict() == {"role": "user", "text": "Green", "answers": ["Which colour?"]}
+        assert "answers" not in messages[1].to_dict()
+
+    def test_other_machine_written_prompts_stay_out(self):
+        wrapped = item({"type": "UserMessage", "content": [{"type": "text", "text": "<turn_aborted>x</turn_aborted>"}]})
+        broken = item({"type": "UserMessage", "content": [{"type": "text", "text": (
+            "<send_user_message_question_reply>not json</send_user_message_question_reply>"
+        )}]})
+        assert parse_codex(jl(wrapped, broken)) == []
+
 
 class TestPage:
     msgs = list(range(50))

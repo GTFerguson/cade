@@ -110,23 +110,73 @@ export interface HistoryMessage {
   tool?: ToolDetail;
   /** Codex's "commentary" marks a note made while it works, not an answer. */
   phase?: string;
-  /** Questions Codex asked in this message; the user's next prompt answers them. */
-  questions?: { title: string; options: string[] }[];
+  /** Questions Codex asked in this message. */
+  questions?: Question[];
+  /** The titles of the questions this user message answers, given in Codex's answerer. */
+  answers?: string[];
+}
+
+/** A question an agent asked in the conversation, with the choices it offered. */
+export interface Question {
+  title: string;
+  options: string[];
 }
 
 /** What a terminal draws under a dialog that takes keys rather than text. */
 const DIALOG_FOOTER = /esc to cancel|enter to confirm/i;
 
 /**
- * The questions a card's conversation ends on, when they are the ones being
- * waited on: Codex's question tool prints them into the conversation and
- * shows no dialog, so the answer is a prompt, typed or picked. Null while
- * the screen shows a dialog, whose keys typed text would press.
+ * What Codex draws while questions it asked wait in its queue: the hint
+ * under their count while it carries on working, and the footer of its
+ * answerer once that is open. The backend reads the same two lines to send
+ * a reply through the answerer (backend/terminal/reply.py); Codex 0.179,
+ * 19 Dec 2026.
  */
-export function openQuestions(
-  messages: HistoryMessage[],
-  screen: string[] | null,
-): { title: string; options: string[] }[] | null {
+const QUESTIONS_QUEUED = /shift\+← to answer/;
+const ANSWERER_FOOTER = /enter submit\s+\^\] skip/;
+/** "? 2 questions" in the queue, and "1 of 2" in the answerer. */
+const QUEUED_COUNT = /\?\s+(\d+)\s+questions?\b/;
+const ANSWERER_PLACE = /^\s*(\d+) of (\d+)\s*$/;
+
+/**
+ * The questions Codex has queued, first to be answered first, or null when
+ * its screen shows no queue. Codex asks and carries on working, so the
+ * questions are somewhere back in the conversation, not at its end: they
+ * are the last ones asked that no answer names, as many as the screen
+ * counts. A reply answers the first of them.
+ */
+export function queuedQuestions(messages: HistoryMessage[], screen: string[] | null): Question[] | null {
+  if (!screen || screen.some((line) => DIALOG_FOOTER.test(line))) return null;
+  const answering = screen.some((line) => ANSWERER_FOOTER.test(line));
+  if (!answering && !screen.some((line) => QUESTIONS_QUEUED.test(line))) return null;
+  // An answerer that shows no place is on the only question.
+  let waiting = 1;
+  for (const line of screen) {
+    const place = answering ? ANSWERER_PLACE.exec(line) : null;
+    const count = answering ? null : QUEUED_COUNT.exec(line);
+    if (place) waiting = Number(place[2]) - Number(place[1]) + 1;
+    else if (count) waiting = Number(count[1]);
+  }
+
+  const unanswered: Question[] = [];
+  for (const m of messages) {
+    for (const q of m.questions ?? []) unanswered.push(q);
+    for (const title of m.answers ?? []) {
+      const at = unanswered.findIndex((q) => q.title === title);
+      if (at >= 0) unanswered.splice(at, 1);
+    }
+  }
+  const queued = unanswered.slice(-waiting);
+  return queued.length > 0 ? queued : null;
+}
+
+/**
+ * The questions a card's conversation ends on, when they are the ones being
+ * waited on: once Codex's turn has ended its queue is gone, and the next
+ * prompt answers what it asked, typed or picked. Null while the screen
+ * shows a dialog, whose keys typed text would press.
+ */
+export function openQuestions(messages: HistoryMessage[], screen: string[] | null): Question[] | null {
   const asked = messages[messages.length - 1]?.questions;
   if (!asked || asked.length === 0) return null;
   if (screen?.some((line) => DIALOG_FOOTER.test(line))) return null;
@@ -437,7 +487,7 @@ export class QuickDrawScreen implements MobileScreen {
     // dialog's own shortcuts ("y" approves in Codex), so it keeps its buttons.
     // The backend types the reply in, so no tab on the session is needed.
     // A question Codex asked in the conversation is the exception: it put
-    // up no dialog, and a prompt is its answer.
+    // up no dialog, and a reply is its answer.
     this.setReplyTo(top && (top.kind === "finished" || this.asked(top.session) !== null) ? top.session : null);
   }
 
@@ -619,25 +669,32 @@ export class QuickDrawScreen implements MobileScreen {
     const reply = this.replyState.get(session.id);
     const refused = this.answerRefused.get(session.id);
     const mark = reply ? (reply.sending ? "sending" : "not sent") : refused ? "not answered" : handMark;
-    card.appendChild(this.headerLine(session, kind, now, mark));
-
-    const scroll = document.createElement("div");
-    scroll.className = "quick-draw-scroll";
-    card.appendChild(scroll);
     const history = this.historyFor(session);
 
     const lines = session.screen ?? null;
     const options = this.answerOptions(session, kind, lines);
-    const asked = options ? null : openQuestions(history.messages, lines);
+    const queued = options ? null : queuedQuestions(history.messages, lines);
+    const asked = options ? null : (queued ?? openQuestions(history.messages, lines));
+    // Codex retitles its terminal the same way for a question as for an
+    // approval, so the wait is only known to be a question from what it asked.
+    card.appendChild(this.headerLine(session, asked && kind === "permission" ? "question" : kind, now, mark));
+
+    const scroll = document.createElement("div");
+    scroll.className = "quick-draw-scroll";
+    card.appendChild(scroll);
     // Codex says only that it is waiting; the command it wants to run is on
     // its screen, above the options.
     const command = options && lines ? promptCommand(lines) : null;
     // A finished turn's closing message is the last one in its history.
+    // A queued question was asked some way back in the conversation, so it
+    // is said again here, where the answers are.
     const said = command
       ? `$ ${command}`
-      : kind === "open" || (kind === "finished" && history.messages.length > 0)
-        ? null
-        : session.message;
+      : queued
+        ? queued[0]!.title
+        : kind === "open" || (kind === "finished" && history.messages.length > 0)
+          ? null
+          : session.message;
     // The tool call being asked about is the history's last line; it is
     // said once, as the ask.
     const last = history.messages[history.messages.length - 1];
@@ -646,7 +703,8 @@ export class QuickDrawScreen implements MobileScreen {
       const message = document.createElement("div");
       // A finished turn's closing reply is the agent's markdown; a prompt's
       // ask is a command or a hook's words, shown as they are.
-      message.className = kind === "finished" ? "quick-draw-message quick-draw-md" : "quick-draw-message";
+      message.className =
+        kind === "finished" || queued ? "quick-draw-message quick-draw-md" : "quick-draw-message";
       message.textContent = said;
       scroll.appendChild(message);
     }
@@ -711,8 +769,9 @@ export class QuickDrawScreen implements MobileScreen {
     }
 
     // One question with choices: each choice is a prompt that answers it.
-    // Several questions need an answer to each, which is typed.
-    const choices = asked?.length === 1 && this.callbacks.onReply ? asked[0]!.options : [];
+    // Several questions need an answer to each, which is typed. Queued
+    // questions are answered one at a time, so the first always has its own.
+    const choices = asked && (queued || asked.length === 1) && this.callbacks.onReply ? asked[0]!.options : [];
     for (const choice of choices) {
       const el = this.addOption(dock, choice, "quick-draw-answer quick-draw-choice", () => {
         if (Date.now() - this.dealtAt < CARD_SETTLE_MS) return;
@@ -764,7 +823,8 @@ export class QuickDrawScreen implements MobileScreen {
     const h = this.history.get(session.id);
     if (!h) return null;
     if (this.answerOptions(session, cardKind(session) ?? "open", session.screen ?? null)) return null;
-    return openQuestions(h.messages, session.screen ?? null);
+    const screen = session.screen ?? null;
+    return queuedQuestions(h.messages, screen) ?? openQuestions(h.messages, screen);
   }
 
   /** The history held for a session's current wait, asking for it when there is none. */

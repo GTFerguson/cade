@@ -8,7 +8,16 @@ import pytest
 
 from backend.protocol import SessionKey
 from backend.terminal.attention import IDLE, apply_attention
-from backend.terminal.reply import BracketedPasteWatch, reply_input, reply_to_session
+from backend.terminal import reply as reply_module
+from backend.terminal.reply import (
+    ANSWERING,
+    QUEUED,
+    BracketedPasteWatch,
+    answerer_options,
+    question_state,
+    reply_input,
+    reply_to_session,
+)
 from backend.terminal.sessions import PTYSession
 from backend.tests.test_multi_client_attach import make_pty
 
@@ -71,6 +80,122 @@ class TestReplyToSession:
         terminal.exited = True
         assert await reply_to_session(session, "ok") == "the session has no running agent terminal"
         terminal.pty.write.assert_not_awaited()
+
+
+# Codex 0.179 with a question queued while it works, and its answerer once
+# shift+← opens it: drawn in a scratch session on 19 Dec 2026.
+CODEX_QUEUED = [
+    "? Which colour do you prefer?",
+    "",
+    "  • Red",
+    "  • Green",
+    "",
+    "◦ Working (23s • esc to interrupt) · 1 background terminal running",
+    "",
+    "• Queued follow-up inputs",
+    "  ? 1 question · 12s",
+    "    shift+← to answer",
+    "",
+    "› Ask Codex to do anything",
+    "  ← for agents · ? for shortcuts",
+]
+CODEX_ANSWERER = [
+    "◦ Working (23s • esc to interrupt) · 1 background terminal running",
+    "",
+    "• Queued follow-up inputs",
+    "",
+    "  Which colour do you prefer?",
+    "",
+    "  › 1. Red",
+    "    2. Green, the one in the middle of the",
+    "       spectrum",
+    "    3. Other",
+    "",
+    "  enter submit   ^] skip   shift+→ main prompt",
+]
+CODEX_TYPED_ANSWERER = [
+    "• Queued follow-up inputs",
+    "",
+    "  What name should the file have?",
+    "",
+    "  Type your answer",
+    "",
+    "  enter submit   ^] skip   shift+→ main prompt",
+]
+
+
+def draw(terminal, lines: list[str]) -> None:
+    terminal.publish("\x1b[2J\x1b[H" + "\r\n".join(lines))
+
+
+def codex_session(temp_dir: Path, answerer: list[str] | None = CODEX_ANSWERER):
+    """A session whose Codex has a question queued; shift+← draws `answerer`."""
+    session = PTYSession(id="s", project_path=temp_dir)
+    terminal = session.add_terminal(SessionKey.CLAUDE, make_pty())
+    draw(terminal, CODEX_QUEUED)
+
+    async def typed(data: str) -> None:
+        if data == "\x1b[1;2D" and answerer is not None:
+            draw(terminal, answerer)
+
+    terminal.pty.write.side_effect = typed
+    return session, terminal
+
+
+def written(terminal) -> list[str]:
+    return [call.args[0] for call in terminal.pty.write.await_args_list]
+
+
+class TestQueuedQuestionScreens:
+    def test_tells_a_queued_question_from_an_open_answerer(self):
+        assert question_state(CODEX_QUEUED) == QUEUED
+        assert question_state(CODEX_ANSWERER) == ANSWERING
+        assert question_state(CODEX_TYPED_ANSWERER) == ANSWERING
+        assert question_state(["› Ask Codex to do anything", "  ← for agents"]) is None
+
+    def test_reads_the_answerers_choices_with_a_wrapped_one_whole(self):
+        assert answerer_options(CODEX_ANSWERER) == [
+            ("1", "Red"),
+            ("2", "Green, the one in the middle of the spectrum"),
+            ("3", "Other"),
+        ]
+        assert answerer_options(CODEX_TYPED_ANSWERER) == []
+
+
+class TestReplyToQueuedQuestion:
+    @pytest.mark.asyncio
+    async def test_a_choice_is_picked_by_its_number_in_the_answerer(self, temp_dir: Path):
+        session, terminal = codex_session(temp_dir)
+        assert await reply_to_session(session, "green, the one in the middle of the spectrum") is None
+        assert written(terminal) == ["\x1b[1;2D", "2"]
+
+    @pytest.mark.asyncio
+    async def test_anything_else_is_typed_under_other(self, temp_dir: Path):
+        session, terminal = codex_session(temp_dir)
+        assert await reply_to_session(session, "purple, please") is None
+        assert written(terminal) == ["\x1b[1;2D", "3\x1b[200~purple, please\x1b[201~\r"]
+
+    @pytest.mark.asyncio
+    async def test_a_question_without_choices_takes_the_text(self, temp_dir: Path):
+        session, terminal = codex_session(temp_dir, CODEX_TYPED_ANSWERER)
+        assert await reply_to_session(session, "notes.txt") is None
+        assert written(terminal) == ["\x1b[1;2D", "\x1b[200~notes.txt\x1b[201~\r"]
+
+    @pytest.mark.asyncio
+    async def test_an_answerer_already_open_is_not_opened_again(self, temp_dir: Path):
+        session, terminal = codex_session(temp_dir)
+        draw(terminal, CODEX_ANSWERER)
+        assert await reply_to_session(session, "Red") is None
+        assert written(terminal) == ["1"]
+
+    @pytest.mark.asyncio
+    async def test_says_so_when_the_answerer_does_not_open(self, temp_dir: Path, monkeypatch):
+        monkeypatch.setattr(reply_module, "ANSWERER_WAIT_SECONDS", 0.05)
+        session, terminal = codex_session(temp_dir, answerer=None)
+        apply_attention(session, "input", "Waiting for approval")
+        assert await reply_to_session(session, "Red") == "Codex did not open its question"
+        assert written(terminal) == ["\x1b[1;2D"]
+        assert session.attention == "input"
 
 
 class TestReplyEndpoint:
