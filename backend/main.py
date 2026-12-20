@@ -1029,6 +1029,9 @@ def create_app(config: Config | None = None) -> FastAPI:
         session = get_registry().get(session_id)
         if session is None:
             return JSONResponse({"error": "No such session"}, status_code=404)
+        # The agent may have left the conversation the session last recorded
+        # (/clear, /resume) without a hook to say so.
+        await asyncio.to_thread(get_registry().note_conversation, session)
         where = await asyncio.to_thread(session_transcript, session, get_registry().sessions())
         # Reading a long transcript is file work; keep it off the event loop.
         messages = await asyncio.to_thread(read_messages, *where) if where else []

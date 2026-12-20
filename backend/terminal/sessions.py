@@ -491,8 +491,15 @@ class SessionRegistry:
             return False
         session.conversation_agent = seen.agent
         if seen.agent == "claude-code" and seen.conversation:
-            if not session.transcript_path or Path(session.transcript_path).stem != seen.conversation:
+            known = Path(session.transcript_path) if session.transcript_path else None
+            if known is None or known.stem != seen.conversation:
                 transcript = claude_transcript(seen.conversation, seen.config_dir)
+                if transcript is None and known is not None:
+                    # A conversation just begun (/clear) has no file until
+                    # its first prompt, and is then written beside the one
+                    # it replaced. Kept on the old file until then, the
+                    # phone went on showing the conversation that was cleared.
+                    transcript = known.with_name(f"{seen.conversation}.jsonl")
                 if transcript is not None:
                     session.transcript_path = str(transcript)
         elif seen.agent == "codex":
@@ -517,6 +524,16 @@ class SessionRegistry:
                     # tab would come back in another tab's thread.
                     session.codex_thread_id = None
         return True
+
+    def note_conversation(self, session: PTYSession) -> None:
+        """Bring the session's record of its agent's conversation up to date.
+
+        For a reader that cannot wait for the next save or hook: /clear and
+        /resume change the conversation without either.
+        """
+        terminal = session.get_terminal(SessionKey.CLAUDE)
+        if terminal is not None:
+            self._note_foreground(session, terminal, time.time())
 
     async def start(self) -> None:
         """Start the registry background tasks."""

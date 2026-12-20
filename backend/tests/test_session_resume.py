@@ -838,6 +838,44 @@ async def test_the_conversation_is_the_one_the_running_claude_has_open(tmp_path:
 
 
 @needs_unix_pty
+async def test_a_cleared_conversation_is_left_before_the_new_one_has_a_transcript(tmp_path: Path):
+    """/clear gives Claude Code a new conversation at once, but no file
+    until its first prompt. Asked for the session's messages in between,
+    the phone must not be shown the conversation that was cleared."""
+    from backend.terminal.transcript import read_messages, session_transcript
+
+    config = tmp_path / "claude-config"
+    old = config / "projects" / "proj" / "11111111-2222-3333-4444-555555555555.jsonl"
+    old.parent.mkdir(parents=True)
+    old.write_text('{"type": "user", "message": {"role": "user", "content": "before the clear"}}\n')
+    (config / "sessions").mkdir()
+    claude = standin_agent(tmp_path / "bin", "claude")
+    registry = SessionRegistry()
+    session, _ = await registry.get_or_create(
+        "tab-1", tmp_path, "bash --norc", TerminalSize(80, 24),
+        pty_env={"CLAUDE_CONFIG_DIR": str(config)},
+    )
+    session.transcript_path = str(old)
+    session.conversation_agent = "claude-code"
+    try:
+        await session.pty.write(f"{claude}\n")
+        assert await wait_for(lambda: session.pty.foreground().agent == "claude-code")
+        pid = session.pty.foreground().pid
+        assert [m.text for m in read_messages(*session_transcript(session))] == ["before the clear"]
+        (config / "sessions" / f"{pid}.json").write_text(
+            '{"pid": %d, "sessionId": "99999999-2222-3333-4444-555555555555"}' % pid
+        )
+
+        registry.note_conversation(session)
+
+        new = old.with_name("99999999-2222-3333-4444-555555555555.jsonl")
+        assert session.transcript_path == str(new)
+        assert read_messages(*session_transcript(session)) == []
+    finally:
+        await registry.stop()
+
+
+@needs_unix_pty
 async def test_codex_running_where_claude_ran_before_is_what_gets_reopened(tmp_path: Path, monkeypatch):
     """A tab whose record holds an older Claude Code conversation, now
     running Codex on a thread nothing has reported."""
