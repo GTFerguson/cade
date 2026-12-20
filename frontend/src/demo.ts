@@ -864,6 +864,17 @@ function injectMobileRemote(ws: WebSocketClient): void {
         terminals: {},
         ...(prompting && { screen: permissionScreen("npx vitest run ws-client") }),
       },
+      // Sessions that wait on nothing: the queue lists them above the bars.
+      {
+        id: "working-demo", label: "dream-decks", projectPath: "/home/gary/projects/dream-decks",
+        agent: "claude-code", createdAt: 0, lastActivity: Date.now() / 1000, alive: true, clients: 1,
+        attention: "working", attentionAt: started - 30, terminals: {},
+      },
+      {
+        id: "quiet-demo", label: "common-knowledge", projectPath: "/home/gary/projects/common-knowledge",
+        agent: "claude-code", createdAt: 0, lastActivity: Date.now() / 1000, alive: true, clients: 0,
+        attention: null, attentionAt: 0, terminals: {},
+      },
       {
         id: "codex-demo", label: "padarax", projectPath: "/home/gary/projects/padarax",
         agent: "codex", createdAt: 0, lastActivity: Date.now() / 1000, alive: true, clients: 1,

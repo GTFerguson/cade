@@ -105,10 +105,56 @@ describe("the quick-draw screen", () => {
     expect(card()!.dataset["session"]).toBe("d");
   });
 
-  it("says so when nothing is waiting", () => {
-    const { screen, card } = setup([{ ...done, attention: "working" }]);
+  it("says nothing is waiting only when there is nothing else to show", () => {
+    const { screen, card } = setup([]);
     expect(card()).toBeNull();
     expect(screen.element.querySelector(".quick-draw-empty")!.textContent).toBe("nothing waiting");
+  });
+
+  it("gives the screen to the other sessions when nothing is waiting", () => {
+    // The card's place took most of the screen to say "nothing waiting"
+    // over a list that already showed it.
+    const { screen } = setup([{ ...done, attention: "working" }]);
+    expect(screen.element.querySelector(".quick-draw-empty")).toBeNull();
+    expect(screen.element.querySelector(".quick-draw-stack")!.classList.contains("quick-draw-stack-alone")).toBe(true);
+    expect(screen.element.querySelector(".quick-draw-session")).not.toBeNull();
+  });
+
+  it("folds the card in hand into its bar when its header is tapped, and opens it again from the bar", () => {
+    const { screen, card, click } = setup([perm, done]);
+    card()!.querySelector<HTMLElement>(".quick-draw-who")!.click();
+    expect(card()).toBeNull();
+    expect(screen.element.querySelector(".quick-draw-empty")).toBeNull();
+    const bars = [...screen.element.querySelectorAll<HTMLElement>(".quick-draw-stack-alone .quick-draw-waiting")];
+    expect(bars.map((b) => b.dataset["session"]).sort()).toEqual(["d", "p"]);
+    click('.quick-draw-waiting[data-session="d"]');
+    expect(card()!.dataset["session"]).toBe("d");
+  });
+
+  it("stays folded while the sessions are refreshed", () => {
+    const { card, set } = setup([perm, done]);
+    card()!.querySelector<HTMLElement>(".quick-draw-who")!.click();
+    set([perm, { ...done, attentionAt: 30 }]);
+    expect(card()).toBeNull();
+  });
+
+  it("lists the sessions that wait on nothing above the waiting bars, with a card in hand", () => {
+    const working: QueueCardSession = { id: "w", name: "padarax", attention: "working", attentionAt: 0 };
+    const quiet: QueueCardSession = { id: "q", name: "notes", attention: null, attentionAt: 0 };
+    const { screen, card, onGoTo } = setup([perm, done, working, quiet]);
+    expect(card()!.dataset["session"]).toBe("p");
+    const rows = [...screen.element.querySelectorAll<HTMLElement>(".quick-draw-stack > *")];
+    expect(rows.map((r) => r.dataset["session"])).toEqual(["w", "q", "d"]);
+    expect(screen.element.querySelector(".quick-draw-stack-alone")).toBeNull();
+    rows[0]!.click();
+    expect(onGoTo).toHaveBeenCalledWith("w");
+  });
+
+  it("gives the screen to the put-aside cards once the queue is dealt", () => {
+    const { screen, click } = setup([perm]);
+    click(".quick-draw-next");
+    expect(screen.element.querySelector(".quick-draw-empty")).toBeNull();
+    expect(screen.element.querySelector(".quick-draw-stack-alone .quick-draw-waiting")).not.toBeNull();
   });
 
   it("has no banner, only a line while what it shows may be out of date", () => {
@@ -647,9 +693,9 @@ describe("the queue as the phone's home", () => {
     expect(onGoTo).toHaveBeenCalledWith("q");
   });
 
-  it("lists no sessions while something waits", () => {
+  it("lists the other sessions while something waits too", () => {
     const { screen } = setup([perm, { id: "b", name: "nkrdn", attention: "working" }]);
-    expect(screen.element.querySelector(".quick-draw-session")).toBeNull();
+    expect(screen.element.querySelector<HTMLElement>(".quick-draw-session")!.dataset["session"]).toBe("b");
   });
 });
 
@@ -760,6 +806,18 @@ describe("the conversation on the card in hand", () => {
     expect(requestMessages).toHaveBeenCalledTimes(2);
     screen.setMessages({ sessionId: "f", start: 0, total: 40, messages: [{ role: "user", text: "early" }] });
     expect(texts()).toEqual([["user", "early"], ["assistant", "late"]]);
+  });
+
+  it("drops the conversation held when the session starts a new one", () => {
+    // After /clear the latest page starts again from nothing; taken for an
+    // earlier page it was put in front of the conversation that was cleared.
+    const { screen, texts } = withHistory([finished]);
+    screen.setMessages({ sessionId: "f", start: 20, total: 40, messages: [{ role: "assistant", text: "old" }] });
+    screen.setMessages({ sessionId: "f", start: 0, total: 1, messages: [{ role: "user", text: "fresh" }] });
+    expect(texts()).toEqual([["user", "fresh"]]);
+    expect(screen.element.querySelector(".quick-draw-earlier")).toBeNull();
+    screen.setMessages({ sessionId: "f", start: 0, total: 0, messages: [] });
+    expect(texts()).toEqual([]);
   });
 
   it("asks again on the next redraw when the request could not be sent", () => {

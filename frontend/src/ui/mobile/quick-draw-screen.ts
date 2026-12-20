@@ -355,6 +355,8 @@ export class QuickDrawScreen implements MobileScreen {
   private historyScroll: { key: string; fromBottom: number } | null = null;
   /** A waiting card the user tapped to bring to the front. */
   private front: string | null = null;
+  /** The card in hand was folded back into its bar by a tap on its header; a tap on any bar opens one again. */
+  private collapsed = false;
   /** When each wait was first seen here, so a session joining the queue is marked. */
   private firstSeen = new Map<string, number>();
   private cleanupSwipe: (() => void) | null = null;
@@ -465,7 +467,9 @@ export class QuickDrawScreen implements MobileScreen {
       }
     }
 
-    const top = dealt[0];
+    // Folded, every waiting session is a bar; a reply under way keeps its card.
+    if (dealt.length === 0) this.collapsed = false;
+    const top = this.collapsed && !replying ? undefined : dealt[0];
     this.renderHeader();
     this.paint(top ? waitKey(top.session) : null, (now) => {
       // The waiting sessions' bars sit at the top, the next one nearest the
@@ -474,7 +478,8 @@ export class QuickDrawScreen implements MobileScreen {
       const stack = document.createElement("div");
       stack.className = "quick-draw-stack";
       this.body.appendChild(stack);
-      const upcoming = [...dealt.slice(1), ...skipped];
+      this.renderOthers(stack);
+      const upcoming = [...(top ? dealt.slice(1) : dealt), ...skipped];
       for (const c of [...upcoming].reverse()) {
         this.renderWaiting(stack, c.session, c.kind, this.skipped.has(waitKey(c.session)), now);
       }
@@ -552,6 +557,8 @@ export class QuickDrawScreen implements MobileScreen {
 
     const built = this.body;
     this.body = shown;
+    const oldStack = shown.querySelector<HTMLElement>(".quick-draw-stack");
+    const scrolledUp = oldStack ? oldStack.scrollHeight - oldStack.clientHeight - oldStack.scrollTop : 0;
     const signature = built.innerHTML.replace(AGE_SPAN, "");
     if (signature === this.shownSignature) {
       this.optionEls = previous.optionEls;
@@ -560,9 +567,12 @@ export class QuickDrawScreen implements MobileScreen {
       shown.querySelectorAll(".quick-draw-age").forEach((el, i) => {
         el.textContent = ages[i]?.textContent ?? el.textContent;
       });
+      this.fitStack(null);
     } else {
       shown.replaceChildren(...built.childNodes);
       this.shownSignature = signature;
+      // A new card is dealt with the stack back on the bars that wait.
+      this.fitStack(sameCard ? scrolledUp : 0);
       void this.renderMarkdownIn(shown);
     }
 
@@ -583,6 +593,7 @@ export class QuickDrawScreen implements MobileScreen {
     const el = this.addOption(stack, "", "quick-draw-waiting", () => {
       this.skipped.delete(waitKey(session));
       this.front = waitKey(session);
+      this.collapsed = false;
       this.render();
     });
     el.dataset["kind"] = kind;
@@ -623,10 +634,11 @@ export class QuickDrawScreen implements MobileScreen {
   }
 
   /**
-   * Nothing waits: the screen is the phone's home, so it lists the other
-   * sessions to open instead of ending in a blank page.
+   * The sessions that wait on nothing, working or quiet, each opened by a
+   * tap: the queue is where every session is reached from. They go first,
+   * so with a card in hand they sit above the waiting bars, a scroll up away.
    */
-  private renderEmpty(stack: HTMLElement, skipped: number): void {
+  private renderOthers(stack: HTMLElement): void {
     const others = this.callbacks.getSessions().filter((s) => drawQueue([s]).length === 0);
     for (const session of others) {
       const el = this.addOption(stack, "", "quick-draw-waiting quick-draw-session", () =>
@@ -637,10 +649,41 @@ export class QuickDrawScreen implements MobileScreen {
       const working = session.attention === "working";
       el.appendChild(whoLine(session, working ? "working" : "none", working ? "working" : "quiet", ""));
     }
-    const card = document.createElement("div");
-    card.className = "quick-draw-current quick-draw-empty";
-    card.textContent = "nothing waiting";
-    this.body.appendChild(card);
+  }
+
+  /**
+   * With a card in hand the stack is as tall as the bars that wait (or one
+   * row of the others, so they can be found), resting on its last row; the
+   * rest of the sessions are above, scrolled to. `fromEnd` is how far up it
+   * was scrolled, kept across a redraw of the same card; null leaves it be.
+   */
+  private fitStack(fromEnd: number | null): void {
+    const stack = this.body.querySelector<HTMLElement>(".quick-draw-stack");
+    if (!stack || stack.classList.contains("quick-draw-stack-alone")) return;
+    const rows = [...stack.children] as HTMLElement[];
+    const waiting = rows.filter((r) => !r.classList.contains("quick-draw-session"));
+    const height = (waiting.length > 0 ? waiting : rows.slice(-1)).reduce((h, r) => h + r.offsetHeight, 0);
+    // Nothing is measured while the screen is hidden; the next redraw fits it.
+    if (height > 0) stack.style.height = `${height}px`;
+    if (fromEnd !== null) stack.scrollTop = stack.scrollHeight - stack.clientHeight - fromEnd;
+  }
+
+  /**
+   * Nothing is in hand: the screen is the phone's home, so the list of
+   * sessions takes it instead of ending in a blank page. `stack` already
+   * holds the other sessions and the cards put aside.
+   */
+  private renderEmpty(stack: HTMLElement, skipped: number): void {
+    if (stack.childElementCount > 0) {
+      // The list is the screen: a card's place saying "nothing waiting"
+      // under it took most of the phone to repeat what the list shows.
+      stack.classList.add("quick-draw-stack-alone");
+    } else {
+      const card = document.createElement("div");
+      card.className = "quick-draw-current quick-draw-empty";
+      card.textContent = "nothing waiting";
+      this.body.appendChild(card);
+    }
     if (skipped > 0) {
       const dock = document.createElement("div");
       dock.className = "options-list quick-draw-dock";
@@ -677,7 +720,18 @@ export class QuickDrawScreen implements MobileScreen {
     const asked = options ? null : (queued ?? openQuestions(history.messages, lines));
     // Codex retitles its terminal the same way for a question as for an
     // approval, so the wait is only known to be a question from what it asked.
-    card.appendChild(this.headerLine(session, asked && kind === "permission" ? "question" : kind, now, mark));
+    const header = this.headerLine(session, asked && kind === "permission" ? "question" : kind, now, mark);
+    // On the queue the header is the card's bar, and folds it as a tap on a
+    // bar opened it. A session opened on its own has nothing to fold into.
+    if (this.focus === null) {
+      header.setAttribute("role", "button");
+      header.setAttribute("aria-expanded", "true");
+      header.addEventListener("click", () => {
+        this.collapsed = true;
+        this.render();
+      });
+    }
+    card.appendChild(header);
 
     const scroll = document.createElement("div");
     scroll.className = "quick-draw-scroll";
@@ -961,7 +1015,12 @@ export class QuickDrawScreen implements MobileScreen {
   setMessages(page: MessagesPage): void {
     const h = this.history.get(page.sessionId);
     if (!h) return;
-    if (h.messages.length > 0 && page.start < h.start) {
+    if (page.total < h.start + h.messages.length) {
+      // Shorter than what is held: the session began another conversation
+      // (/clear, /resume), and none of the old one belongs with it.
+      h.messages = page.messages;
+      h.start = page.start;
+    } else if (h.messages.length > 0 && page.start < h.start) {
       // An earlier page: it ends where what is held begins.
       h.messages = [...page.messages, ...h.messages];
       h.start = page.start;
@@ -1081,6 +1140,7 @@ export class QuickDrawScreen implements MobileScreen {
     this.answered.delete(waitKey(waiting.session));
     this.skipped.delete(waitKey(waiting.session));
     this.front = waitKey(waiting.session);
+    this.collapsed = false;
     this.answerRefused.set(id, reason);
     this.render();
   }
