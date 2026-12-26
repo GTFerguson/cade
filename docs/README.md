@@ -1,7 +1,7 @@
 ---
 title: Documentation Hub
 created: 2026-01-16
-updated: 2026-03-24
+updated: 2026-12-26
 status: active
 tags: [index, navigation]
 ---
@@ -45,6 +45,7 @@ This means you can start work on your desktop, check progress from your phone, a
 
 ### For Contributors
 
+- [[guides/README]] - Change and independent review workflow
 - [[future/README]] - Roadmap and planned features
 - [[plans/README]] - Active development plans
 

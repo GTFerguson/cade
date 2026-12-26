@@ -30,3 +30,5 @@
 *.woff2 binary
 *.ttf binary
 *.eot binary
+
+scripts/git-hooks/* text eol=lf

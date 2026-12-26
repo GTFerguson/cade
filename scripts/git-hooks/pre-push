@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# main changes only by merging a reviewed pull request on GitHub, so it is
+# never pushed to from a checkout (docs/guides/change-workflow.md).
+set -euo pipefail
+
+while read -r _local_ref _local_sha remote_ref _remote_sha; do
+  if [ "$remote_ref" = "refs/heads/main" ]; then
+    echo "Refused: main is not pushed to directly." >&2
+    echo "Push the branch and open a pull request; main moves when it is merged." >&2
+    exit 1
+  fi
+done
