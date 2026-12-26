@@ -12,7 +12,7 @@
  */
 
 import { apiBase } from "../../config/config";
-import type { LiveSessionInfo } from "../../types";
+import type { FileContentMessage, LiveSessionInfo } from "../../types";
 import type { ProjectsListing } from "../../local/project-picker";
 import type { MessagesPage } from "./quick-draw-screen";
 
@@ -24,6 +24,7 @@ export interface QueueApi {
   listSessions(): Promise<LiveSessionInfo[] | null>;
   /** A page of a session's conversation, ending before `before` or at the latest; null when it could not be fetched. */
   messages(sessionId: string, before?: number): Promise<MessagesPage | null>;
+  file(sessionId: string, path: string): Promise<Omit<FileContentMessage, "type"> | null>;
   /** Type a reply into a session's agent; why it was not, or null once it was. */
   reply(sessionId: string, text: string): Promise<string | null>;
   /** Pick a dialog option by its key; why it was not, or null once it was. */
@@ -78,6 +79,15 @@ export const queueApi: QueueApi = {
       const res = await request(`/api/sessions/${encodeURIComponent(sessionId)}/messages${query}`);
       if (!res.ok) return null;
       return (await res.json()) as MessagesPage;
+    } catch {
+      return null;
+    }
+  },
+  async file(sessionId, path) {
+    try {
+      const query = new URLSearchParams({ path });
+      const res = await request(`/api/sessions/${encodeURIComponent(sessionId)}/file?${query}`);
+      return res.ok ? await res.json() : null;
     } catch {
       return null;
     }

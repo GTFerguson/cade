@@ -352,3 +352,39 @@ class TestMessagesEndpoint:
     def test_an_unknown_session_is_404(self, api_client):
         client, _ = api_client
         assert client.get("/api/sessions/nope/messages").status_code == 404
+
+
+class TestSessionFile:
+    def test_preview_uses_the_named_sessions_project(self, api_client, temp_dir: Path):
+        client, registry = api_client
+        root = temp_dir / "project"
+        root.mkdir()
+        registry._sessions["s"] = PTYSession(id="s", project_path=root)
+        (root / "a b.html").write_text("<b>hello</b>")
+        image = root / "shot.png"
+        image.write_bytes(b"abc")
+        url = "/api/sessions/s/file"
+        assert client.get(url, params={"path": "a b.html"}).json()["fileType"] == "html"
+        payload = client.get(url, params={"path": str(image)}).json()
+        assert payload["mime"] == "image/png"
+        assert payload["encoding"] == "base64"
+        assert payload["content"] == "YWJj"
+
+    def test_no_preview_outside_project_or_for_missing_session(self, api_client, temp_dir: Path):
+        client, registry = api_client
+        root = temp_dir / "project"
+        root.mkdir()
+        registry._sessions["s"] = PTYSession(id="s", project_path=root)
+        sibling = temp_dir / "project-private"
+        sibling.write_text("private")
+        (root / "link").symlink_to(sibling)
+        for path in ["missing", "../project-private", str(sibling), "link"]:
+            assert client.get("/api/sessions/s/file", params={"path": path}).status_code == 404
+        assert client.get("/api/sessions/missing/file?path=x").status_code == 404
+
+    def test_preview_checks_auth_before_looking_up_the_session(self, api_client, monkeypatch):
+        from backend.config import get_config
+
+        client, _ = api_client
+        monkeypatch.setattr(get_config(), "auth_enabled", True)
+        assert client.get("/api/sessions/s/file?path=file.html").status_code == 401

@@ -1,7 +1,7 @@
 ---
 title: Mobile Guide
 created: 2026-02-02
-updated: 2026-12-02
+updated: 2026-12-26
 status: active
 tags: [user, mobile, guide]
 ---
@@ -89,6 +89,12 @@ Tap **[open]** to open the session as its conversation, or **[next]** to skip to
 
 **[open]** on a card, or a session in the list when nothing is waiting, opens that session as its conversation rather than its terminal: everything it has said and done, formatted, scrolling back as far as you like, and kept up to date while it works ("working…" at the end). If it stops on a question or a permission prompt, its answers appear at the bottom, as on a card. Type in the box to send it a prompt: whenever no prompt is up, even while it is working (the agent takes it next). Every command it ran and file it changed is a row with ✓ or ✗ (● while it is still running): tap one to see its output, its diff or the full command. Its todo list shows as a checklist. **[queue]** goes back to the queue. **[terminal]** opens the raw terminal, for anything the conversation does not show, such as a plain shell; **[convo]** beside **[cmd]** takes you back to the conversation. Entering a session any way, from the queue, the menu or the strip's arrows, opens its conversation, and the menu opened over a conversation closes back onto it. **[end]** ends the session: tap it once and it asks **[end it?]**, tap again within a few seconds to end it. The agent stops, the session is gone from every device, and its tab closes on your desktop too. If it could not be ended, a line at the top says why.
 
+### Files in replies
+
+Tap a file link or an image label in an agent’s reply to open it above the queue or conversation. Tap **[back]** to return. CADE looks in that session’s project, even if another project is open in the terminal. Files outside the project and files from ended sessions are unavailable through chat.
+
+Images and PDFs open in the viewer. HTML runs in a sandbox, so self-contained pages work best. Relative assets such as a neighbouring stylesheet won’t load. Web links open in a separate tab.
+
 ### Starting a session
 
 **[new]** in the menu, under sessions, lists your projects, most recently worked on first. Pick one and the session starts there with its agent, and opens as its conversation; type in the box to give it its first prompt. With more than one agent installed, **[agent]** at the top switches which one it runs; the choice is remembered, on the desktop's new-tab picker too.
@@ -120,7 +126,7 @@ From **[cmd]**:
 - **[files]** browses the tree.
 - **[viewer]** reopens the last file.
 
-In the viewer, tap **diff** (or press `d`) to see the file's changes against the last commit. New files show as all additions.
+For text files opened from the menu, tap **diff** (or press `d`) to see the file's changes against the last commit. New files show as all additions.
 
 ## Notifications
 

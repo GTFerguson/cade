@@ -364,6 +364,13 @@ export class MobileUI implements Component {
       this.activeViewer?.showDiff(message.path, message.diff, message.untracked, message.error);
     });
 
+    ws.on("view-file", (message) => {
+      if (!MobileUI.isMobile() || !isActive() || message.isPlan) return;
+      this.currentPath = message.path;
+      this.toolbar?.showCmdIndicator();
+      this.activeMenu?.refresh();
+    });
+
     ws.on("file-content", (message) => {
       if (!MobileUI.isMobile() || !isActive()) return;
 
@@ -521,13 +528,14 @@ export class MobileUI implements Component {
   private fitToolbar(): void {
     const queue = this.topCards();
     const onQueue = queue !== null;
+    const viewing = this.screenManager.current() instanceof FileViewer;
     // A screen that has just come to the front has not heard whether the
     // composer is in use.
     this.tellCardsComposerState();
     this.showComposerTarget();
     this.toolbar?.setParts({
-      keys: !onQueue,
-      composer: queue === null || queue.replyTarget() !== null,
+      keys: !onQueue && !viewing,
+      composer: !viewing && (queue === null || queue.replyTarget() !== null),
       // Only on the terminal itself, and only for a session the backend
       // runs: that is what a conversation is read from.
       conversation: this.screenManager.current() === null && this.activeConversation() !== null,
@@ -805,6 +813,7 @@ export class MobileUI implements Component {
   private cardCallbacks(screen: () => QuickDrawScreen) {
     return {
       getSessions: () => this.queueSessions(),
+      onFile: (id: string, path: string) => this.previewFile(id, path),
       onAnswer: (id: string, key: string, label: string) => this.answerFromQueue(screen(), id, key, label),
       onReply: (id: string, text: string) => this.replyFromQueue(screen(), id, text),
       requestMessages: (id: string, before?: number) => {
@@ -836,6 +845,18 @@ export class MobileUI implements Component {
     }
     this.fitToolbar();
     this.focusTerminal();
+  }
+
+  // A card can belong to a different project from the active socket.
+  // Keep this viewer independent of that socket's file and diff events.
+  private async previewFile(id: string, path: string): Promise<void> {
+    const viewer = new FileViewer({ onBack: () => this.screenManager.pop() });
+    viewer.showEmpty("loading…", path);
+    this.screenManager.push(viewer);
+    const file = await queueApi.file(id, path);
+    if (!viewer.element.isConnected) return;
+    if (file) viewer.showFile(file.path, file.content, file.fileType, file);
+    else viewer.showEmpty("Couldn’t open this file in the session’s project.", path);
   }
 
   /** Push a viewer for `path` (or an empty one) and request its content. */

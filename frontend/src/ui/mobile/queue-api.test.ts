@@ -47,6 +47,16 @@ describe("the queue's HTTP requests", () => {
     expect(await queueApi.messages("gone")).toBeNull();
   });
 
+  it("requests a project file without losing any filename characters", async () => {
+    const file = { path: "a & b#.png", content: "YWJj", fileType: "image", encoding: "base64" };
+    const fetch = vi.fn((_url: string) => json(file));
+    vi.stubGlobal("fetch", fetch);
+    expect(await queueApi.file("other", file.path)).toEqual(file);
+    expect(fetch.mock.calls[0]![0]).toMatch(/\/api\/sessions\/other\/file\?path=a\+%26\+b%23.png$/);
+    vi.stubGlobal("fetch", vi.fn(() => json({}, 404)));
+    expect(await queueApi.file("other", "gone")).toBeNull();
+  });
+
   it("ends a session with DELETE, counting one already gone as ended", async () => {
     const fetch = vi.fn((_url: string, _init: RequestInit) => json({ status: "ended" }));
     vi.stubGlobal("fetch", fetch);
