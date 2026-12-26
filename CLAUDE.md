@@ -149,7 +149,7 @@ Do NOT run PyInstaller with a custom `--distpath` — it bypasses the copy to `r
 
 ### Updating the installed app (Linux)
 
-The user runs the **installed** app at `/usr/bin/cade` (the `cade-gui` alias), not the build in `target/`. That copy does not update itself, so after pulling or committing changes to `frontend/`, `backend/`, `core/` or `desktop/`, rebuild and reinstall:
+The user runs the **installed** app at `/usr/bin/cade` (the `cade-gui` alias), not the build in `target/`. That copy does not update itself, so after pulling merged changes to `frontend/`, `backend/`, `core/` or `desktop/`, rebuild and reinstall:
 
 ```bash
 make install-desktop   # build-desktop, then apt-installs the .deb (needs sudo)
@@ -163,8 +163,12 @@ A `post-merge` hook (`scripts/git-hooks/post-merge`, installed by `make setup`) 
 
 CADE bundles the nkrdn CLI (`/usr/bin/nkrdn` and copies under `/usr/lib/CADE/resources/`), frozen from the sibling `../nkrdn` repo. Keep it in step with nkrdn: after nkrdn changes, run `make install-nkrdn` (rebuilds only that binary, needs sudo). It waits for running nkrdn processes first: replacing the one-file binary under a live rebuild crashes that rebuild. CADE's background rebuilds run plain `nkrdn rebuild` from the repo root and read `.nkrdn/graph.ttl` and `.nkrdn/knowledge_base.db`, the same files manual runs and editor hooks use (`backend/nkrdn_service.py: nkrdn_root`); nkrdn serialises concurrent rebuilds of a repo. `.cade/` keeps only CADE's own state, such as `.cade/memory/`. The build uses `../nkrdn/.venv`, or `NKRDN_VENV` if set.
 
+## Change and review workflow
+
+Use [change](.claude/skills/change/SKILL.md) and [the change workflow](docs/guides/change-workflow.md) for every change. Work on a topic branch. Never commit or push directly to main. For a review loop, spawn a fresh reviewer with [review-change](.claude/skills/review-change/SKILL.md) and no author conversation for every round. Fix findings on the branch and repeat until clean. Publication, merge and deployment require their own authority.
+
 ## Git Commits
 
 - **Do NOT include `Co-Authored-By` lines** in commit messages
 - Write clear, concise commit messages describing what changed and why
-- Follow existing commit style (see `git log --oneline`)
+- Use conventional subjects as defined in the change workflow.

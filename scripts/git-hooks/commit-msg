@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# A commit says what kind of change it is, and carries no tool attribution
+# (docs/guides/change-workflow.md).
+set -euo pipefail
+
+# Everything above the scissors line, below which `git commit -v` shows the
+# diff. No pipes below: a reader that stops early, as one looking for a first
+# match does, kills the writer of a long message and fails the hook with no
+# word.
+message="$(awk '/^. -+ >8 -+$/ { exit } { print }' "$1")"
+# The first line that is not blank, comment or not. git drops "#" lines only
+# from a message written in its editor, and keeps them from -m and -F, and
+# the hook is not told which this is; a subject that starts with "#" is the
+# issue-number marker either way.
+subject="$(awk 'NF { print; exit }' <<<"$message")"
+
+# A message with nothing in it is for git to refuse, in its own words.
+if [ -z "$subject" ]; then
+  exit 0
+fi
+
+attribution='co-authored-by:|noreply@anthropic\.com|generated with .*claude'
+if grep -qiE "$attribution" <<<"$message"; then
+  echo "Refused: the message carries a co-author or tool attribution line. Remove it." >&2
+  exit 1
+fi
+
+# Subjects git writes itself, in the forms it writes them. Not for a
+# subject that will be main's own commit (scripts/merge-pr.sh sets
+# SQUASH_TITLE=1): there only the conventional form passes.
+generated='^(Merge (branch|branches|remote-tracking branch|pull request|tag|commit) |Revert "|Reapply "|(fixup|squash|amend)! )'
+if [ "${SQUASH_TITLE:-}" != "1" ] && grep -qE "$generated" <<<"$subject"; then
+  exit 0
+fi
+
+# Also what an editor closed with nothing written leaves: git's own comment
+# lines, which it would go on to refuse as an empty message.
+if [[ "$subject" == "#"* ]]; then
+  echo "Refused: the message has no subject, or its subject starts with '#'." >&2
+  echo "  got:    $subject" >&2
+  exit 1
+fi
+
+conventional='^(feat|fix|refactor|docs|test|chore)(\([^()]+\))?!?: [^ ].*'
+if ! grep -qE "$conventional" <<<"$subject"; then
+  echo "Refused: the subject is not a conventional commit." >&2
+  echo "  got:    $subject" >&2
+  echo "  wanted: feat|fix|refactor|docs|test|chore, an optional (scope), then ': ' and what changed" >&2
+  exit 1
+fi

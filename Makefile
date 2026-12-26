@@ -136,7 +136,7 @@ clean:
 # Check prerequisites for desktop development
 setup:
 	@bash scripts/setup-dev.sh && bash scripts/install-deps.sh
-	@ln -sf ../../scripts/git-hooks/post-merge .git/hooks/post-merge
+	@./scripts/install-git-hooks.sh
 
 # Build desktop application (full build with PyInstaller + Tauri)
 build-desktop:

@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# main changes only by merging a reviewed pull request, so nothing is
+# committed on it directly (docs/guides/change-workflow.md).
+#
+# This hook and not pre-commit, because git runs it for more of the ways a
+# commit is made: a plain commit, an amend, a cherry-pick, a revert, a merge
+# that makes a commit, and a commit made with --no-verify. Moving main to
+# commits that already exist (a fast-forward, a reset) makes no commit and
+# runs no hook; a fast-forward is how main is brought up to date.
+set -euo pipefail
+
+branch="$(git symbolic-ref --quiet HEAD || true)"
+if [ "$branch" = "refs/heads/main" ]; then
+  echo "Refused: commits are not made on main." >&2
+  echo "Start a branch for the change:  git switch -c <type>/<short-topic>" >&2
+  echo "A cherry-pick, merge or am left part-way is ended with its own --abort." >&2
+  exit 1
+fi
+
+# A noninteractive cherry-pick can create a commit without calling commit-msg.
+# Leave interactive imports free to edit the supplied message first.
+if [[ -n ${1:-} && ${GIT_EDITOR:-} == : ]] && git rev-parse --verify -q CHERRY_PICK_HEAD >/dev/null; then
+  exec "$(dirname "$0")/commit-msg" "$1"
+fi
