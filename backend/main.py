@@ -58,6 +58,7 @@ from backend.auth import create_session_value, validate_session_cookie
 from backend.config import Config, get_config, set_config
 from backend.login_page import get_login_page_html
 from backend.terminal.connections import get_connection_manager
+from backend.terminal.reply import QueuedQuestion
 from backend.connection_registry import get_connection_registry
 from backend.errors import FileError
 from backend.files.tree import build_file_payload, read_file_payload
@@ -520,7 +521,7 @@ class ReplyRequest(BaseModel):
     """A reply from the phone's queue to a session's finished turn."""
 
     text: str
-    choices: list[str] | None = None
+    question: QueuedQuestion | None = None
 
 
 class AnswerRequest(BaseModel):
@@ -1095,7 +1096,7 @@ def create_app(config: Config | None = None) -> FastAPI:
         cfg = get_config()
         if cfg.auth_enabled and not validate_session_cookie(cade_session or "", cfg):
             return JSONResponse({"error": "Unauthorized"}, status_code=401)
-        reason = await reply_to_session(get_registry().get(session_id), body.text, body.choices)
+        reason = await reply_to_session(get_registry().get(session_id), body.text, body.question)
         logger.info(
             "Reply to session %s (%d chars): %s", session_id, len(body.text), reason or "typed in"
         )

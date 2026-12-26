@@ -72,11 +72,11 @@ describe("the queue's HTTP requests", () => {
   it("sends the displayed choices only for queued button taps", async () => {
     const fetch = vi.fn((_url: string, _init: RequestInit) => json({ ok: true }));
     vi.stubGlobal("fetch", fetch);
-    const choices = ["Red", "Green"];
-    await queueApi.reply("s", "Red", choices);
+    const question = { title: "Which colour?", options: ["Red", "Green"] };
+    await queueApi.reply("s", "Red", question);
     await queueApi.reply("s", "purple");
     expect(fetch.mock.calls.map(([, init]) => JSON.parse(init.body as string))).toEqual([
-      { text: "Red", choices }, { text: "purple" },
+      { text: "Red", question }, { text: "purple" },
     ]);
   });
 

@@ -1314,7 +1314,7 @@ describe("a question Codex queued while it carries on working", () => {
     screen.setMessages({ sessionId: "q", start: 51, total: 53, messages: [working] });
     settle();
     screen.element.querySelector<HTMLElement>('[data-choice="Green"]')!.click();
-    expect(onReply).toHaveBeenCalledWith("q", "Green", colour.options);
+    expect(onReply).toHaveBeenCalledWith("q", "Green", colour);
     screen.setMessages({ sessionId: "q", start: 53, total: 54, messages: [working], queuedQuestions: [] });
     expect(screen.element.querySelector(".quick-draw-choice")).toBeNull();
   });

@@ -82,7 +82,7 @@ export interface QuickDrawCallbacks {
    */
   requestMessages?: (id: string, token: symbol, before?: number) => boolean;
   /** Send `text` to the session's agent as a prompt: an answer picked for a question it asked. */
-  onReply?: (id: string, text: string, choices?: string[]) => void;
+  onReply?: (id: string, text: string, question?: Question) => void;
 }
 
 /** How long [end] waits for the tap that confirms it. */
@@ -843,7 +843,7 @@ export class QuickDrawScreen implements MobileScreen {
     for (const choice of choices) {
       const el = this.addOption(dock, choice, "quick-draw-answer quick-draw-choice", () => {
         if (Date.now() - this.dealtAt < CARD_SETTLE_MS) return;
-        if (history.queuedQuestions?.length) this.callbacks.onReply?.(session.id, choice, choices);
+        if (history.queuedQuestions?.length) this.callbacks.onReply?.(session.id, choice, history.queuedQuestions[0]);
         else this.callbacks.onReply?.(session.id, choice);
       });
       el.dataset["choice"] = choice;

@@ -14,7 +14,7 @@
 import { apiBase } from "../../config/config";
 import type { FileContentMessage, LiveSessionInfo } from "../../types";
 import type { ProjectsListing } from "../../local/project-picker";
-import type { MessagesPage } from "./quick-draw-screen";
+import type { MessagesPage, Question } from "./quick-draw-screen";
 
 /** How long a queue request may take before the phone gives up on it. */
 export const QUEUE_REQUEST_TIMEOUT_MS = 8_000;
@@ -26,7 +26,7 @@ export interface QueueApi {
   messages(sessionId: string, before?: number): Promise<MessagesPage | null>;
   file(sessionId: string, path: string): Promise<Omit<FileContentMessage, "type"> | null>;
   /** Type a reply into a session's agent; why it was not, or null once it was. */
-  reply(sessionId: string, text: string, choices?: string[]): Promise<string | null>;
+  reply(sessionId: string, text: string, question?: Question): Promise<string | null>;
   /** Pick a dialog option by its key; why it was not, or null once it was. */
   answer(sessionId: string, key: string, label: string): Promise<string | null>;
   /** End a session and close the tabs open on it, anywhere; why it was not, or null once it was. */
@@ -92,7 +92,7 @@ export const queueApi: QueueApi = {
       return null;
     }
   },
-  reply: (sessionId, text, choices) => act(`/api/sessions/${encodeURIComponent(sessionId)}/reply`, { text, choices }),
+  reply: (sessionId, text, question) => act(`/api/sessions/${encodeURIComponent(sessionId)}/reply`, { text, question }),
   answer: (sessionId, key, label) =>
     act(`/api/sessions/${encodeURIComponent(sessionId)}/answer`, { key, label }),
   async end(sessionId) {

@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import re
 import time
+from dataclasses import dataclass
 
 # Programs switch bracketed paste on and off with these (DECSET/DECRST 2004).
 _PASTE_MODE = re.compile(r"\x1b\[\?2004([hl])")
@@ -65,7 +66,13 @@ def reply_refusal(session, text: str) -> str | None:
     return None
 
 
-async def reply_to_session(session, text: str, choices: list[str] | None = None) -> str | None:
+@dataclass(frozen=True)
+class QueuedQuestion:
+    title: str
+    options: list[str]
+
+
+async def reply_to_session(session, text: str, question: QueuedQuestion | None = None) -> str | None:
     """Type a reply into the session's agent terminal.
 
     Returns why it was not typed in, or None once it was.
@@ -86,10 +93,10 @@ async def reply_to_session(session, text: str, choices: list[str] | None = None)
         return reason
     terminal = session.get_terminal(SessionKey.CLAUDE)
     if question_state(await terminal.screen.lines(terminal)) is not None:
-        reason = await _answer_queued_question(terminal, text, choices)
+        reason = await _answer_queued_question(terminal, text, question)
         if reason is not None:
             return reason
-    elif choices is not None:
+    elif question is not None:
         return "Codex is no longer asking that question"
     else:
         typed = reply_input(text, terminal.paste_watch.enabled)
@@ -141,8 +148,8 @@ def question_state(lines: list[str]) -> str | None:
     return None
 
 
-def answerer_options(lines: list[str]) -> list[tuple[str, str]]:
-    """The (key, label) choices of the open answerer; none for a typed answer."""
+def _answerer(lines: list[str]) -> tuple[str, list[tuple[str, str]]]:
+    """Read the title and numbered options from the same terminal frame."""
     footer = next(
         (i for i in range(len(lines) - 1, -1, -1) if _ANSWERER_FOOTER.search(lines[i])), -1
     )
@@ -155,7 +162,12 @@ def answerer_options(lines: list[str]) -> list[tuple[str, str]]:
         -1,
     )
     if start < 0:
-        return []
+        return "", []
+    # Codex places the title between its queue heading (or position)
+    # and option one. Long questions wrap across several terminal rows.
+    heading = next((i for i in range(start - 1, -1, -1)
+                    if "Queued follow-up inputs" in lines[i] or re.fullmatch(r"\s*\d+ of \d+\s*", lines[i])), -1)
+    title = " ".join(lines[heading + 1:start]).strip()
     options: list[tuple[str, str]] = []
     for line in lines[start:footer]:
         if not line.strip():
@@ -167,14 +179,19 @@ def answerer_options(lines: list[str]) -> list[tuple[str, str]]:
             # A long choice wraps onto the rows under its number.
             key, label = options[-1]
             options[-1] = (key, f"{label} {line.strip()}")
-    return options
+    return title, options
+
+
+def answerer_options(lines: list[str]) -> list[tuple[str, str]]:
+    """The (key, label) choices of the open answerer; none for a typed answer."""
+    return _answerer(lines)[1]
 
 
 def _same_answer(a: str, b: str) -> bool:
     return " ".join(a.split()).casefold() == " ".join(b.split()).casefold()
 
 
-async def _answer_queued_question(terminal, text: str, choices: list[str] | None) -> str | None:
+async def _answer_queued_question(terminal, text: str, question: QueuedQuestion | None) -> str | None:
     """Answer the first question Codex has queued, in its answerer.
 
     `text` naming one of the question's choices picks it by its number, which
@@ -193,10 +210,13 @@ async def _answer_queued_question(terminal, text: str, choices: list[str] | None
             await asyncio.sleep(_ANSWERER_POLL_SECONDS)
             lines = await terminal.screen.lines(terminal)
 
-    options = answerer_options(lines)
+    title, options = _answerer(lines)
     typed_answer = reply_input(text, terminal.paste_watch.enabled)
     picked = next((key for key, label in options if _same_answer(label, text)), None)
-    if choices is not None:
+    if question is not None:
+        if not title or " ".join(title.split()) != " ".join(question.title.split()):
+            return "Codex's question changed or is not fully visible. Check the terminal"
+        choices = question.options
         # A tap on an old card must never be submitted through Other.
         labels = [label for _, label in options]
         if labels and _same_answer(labels[-1], _OTHER_ANSWER):
