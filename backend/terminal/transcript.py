@@ -56,6 +56,11 @@ class TranscriptMessage:
     # answer given in Codex's answerer and not a prompt.
     answers: list[str] | None = field(default=None, compare=False)
 
+    # Internal identities keep questions with identical or truncated titles
+    # distinct without changing the messages sent to older clients.
+    question_call: str | None = field(default=None, compare=False)
+    answer_keys: list[tuple[str, int] | None] | None = field(default=None, compare=False)
+
     def to_dict(self) -> dict:
         d: dict = {"role": self.role, "text": self.text}
         if self.questions:
@@ -116,10 +121,23 @@ def _codex_answer(text: str) -> TranscriptMessage | None:
     ]
     if not answered:
         return None
+
+    # Codex shortens and flattens long titles in the reply but preserves
+    # the originating call and the question's position within it.
+    def answer_key(reply: dict) -> tuple[str, int] | None:
+        try:
+            tool, call, index = json.loads(reply.get("questionItemId", ""))
+            if tool == "request_user_input_async" and isinstance(call, str) and isinstance(index, int):
+                return call, index
+        except (TypeError, ValueError):
+            pass
+        return None
+
     return TranscriptMessage(
         "user",
         _clip("\n\n".join(r["answer"] for r in answered)),
         answers=[r["question"] for r in answered],
+        answer_keys=[answer_key(r) for r in answered],
     )
 
 
@@ -305,7 +323,9 @@ def _codex_item(item: dict) -> list[TranscriptMessage]:
             return []
         return [
             TranscriptMessage(
-                "assistant", _clip(text), phase=item.get("phase") or None, questions=_codex_questions(item)
+                "assistant", _clip(text), phase=item.get("phase") or None,
+                questions=_codex_questions(item),
+                question_call=item.get("id") if isinstance(item.get("id"), str) else None,
             )
         ]
     if kind == "CommandExecution":
@@ -433,6 +453,48 @@ def read_messages(path: Path, agent: str) -> list[TranscriptMessage]:
         _cache.pop(next(iter(_cache)))
     _cache[key] = (stamp, messages)
     return messages
+
+
+def pending_questions(messages: list[TranscriptMessage], lines: list[str]) -> list[dict]:
+    """Find the live queue even when the phone only fetched later messages."""
+    from backend.terminal.reply import ANSWERING, question_state
+
+    state = question_state(lines)
+    if not state:
+        return []
+    # A skipped question or one answered by a plain prompt has no recorded
+    # answer. Only the last N unanswered questions are still on screen.
+    waiting = 1
+    for line in reversed(lines):
+        if state == ANSWERING:
+            place = re.fullmatch(r"\s*(\d+) of (\d+)\s*", line)
+            if place:
+                waiting = int(place[2]) - int(place[1]) + 1
+                break
+        else:
+            count = re.search(r"\?\s+(\d+)\s+questions?\b", line)
+            if count:
+                waiting = int(count[1])
+                break
+    if waiting <= 0:
+        return []
+    pending: list[tuple[tuple[str | None, int], dict]] = []
+    for message in messages:
+        for index, question in enumerate(message.questions or []):
+            pending.append(((message.question_call, index), question))
+        for index, title in enumerate(message.answers or []):
+            key = message.answer_keys[index] if message.answer_keys else None
+            # Older rollouts lack IDs. Codex presents those in FIFO order.
+            match = None
+            for position, (identity, question) in enumerate(pending):
+                if identity == key:
+                    match = position
+                    break
+                if match is None and (not key or not identity[0]) and question["title"] == title:
+                    match = position
+            if match is not None:
+                pending.pop(match)
+    return [question for _, question in pending[-waiting:]]
 
 
 def page(messages: list[TranscriptMessage], before: int | None, limit: int) -> tuple[int, list[TranscriptMessage]]:

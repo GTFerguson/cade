@@ -388,3 +388,64 @@ class TestMessagesEndpoint:
     def test_an_unknown_session_is_404(self, api_client):
         client, _ = api_client
         assert client.get("/api/sessions/nope/messages").status_code == 404
+
+
+def test_queued_question_survives_paging_and_a_shortened_answer(api_client, temp_dir):
+    from backend.tests.test_reply_session import codex_session, draw
+
+    client, registry = api_client
+    session, terminal = codex_session(temp_dir)
+    registry._sessions["s"] = session
+    title = "First paragraph\n" + "second " * 120
+    question = {"title": title, "options": ["Red", "Green"]}
+    ask = item({"type": "AgentMessage", "id": "call_1", "questions": [question],
+                "content": [{"text": title}]})
+    work = item({"type": "AgentMessage", "content": [{"text": "working"}]})
+    path = temp_dir / "rollout.jsonl"
+    path.write_text("\n".join(jl(ask, *([work] * 52))) + "\n")
+    with patch("backend.terminal.transcript.session_transcript", return_value=(path, "codex")):
+        def latest():
+            return client.get("/api/sessions/s/messages").json()
+
+        result = latest()
+        assert len(result["messages"]) == 20 and result["start"] == 33
+        assert result["queuedQuestions"] == [question]
+        draw(terminal, ["› Ask Codex to do anything"])
+        assert latest()["queuedQuestions"] == []
+        reply = json.dumps([{"question": title[:500], "answer": "Red",
+                             "questionItemId": json.dumps(["request_user_input_async", "call_1", 0])}])
+        text = f"<send_user_message_question_reply>{reply}</send_user_message_question_reply>"
+        with path.open("a") as out:
+            out.write(json.dumps(item({"type": "UserMessage", "content": [{"text": text}]})) + "\n")
+        draw(terminal, ["  ? 1 question", "    shift+← to answer"])
+        assert latest()["queuedQuestions"] == []
+
+
+def test_live_queue_count_excludes_skipped_questions_and_keeps_steered_ones():
+    from backend.terminal.transcript import TranscriptMessage, pending_questions
+
+    skipped = {"title": "Skipped?", "options": []}
+    current = {"title": "Still waiting?", "options": ["Yes", "No"]}
+    messages = [
+        TranscriptMessage("assistant", "questions", questions=[skipped, current]),
+        TranscriptMessage("user", "also check the build"),
+    ]
+    assert pending_questions(messages, ["? 1 question", "shift+← to answer"]) == [current]
+    assert pending_questions(messages, ["2 of 2", "enter submit  ^] skip"]) == [current]
+    assert pending_questions(messages, ["› Ask Codex"]) == []
+
+
+def test_same_title_answers_match_by_call_and_index_or_oldest_without_id():
+    from backend.terminal.transcript import pending_questions
+
+    first = {"title": "Which version?", "options": ["v1", "v2"]}
+    second = {"title": "Which version?", "options": ["v3", "v4"]}
+    ask = item({"type": "AgentMessage", "id": "call_1", "questions": [first, second],
+                "content": [{"text": "Choose"}]})
+    for index, remaining in [(0, second), (1, first), (None, second)]:
+        answer = {"question": first["title"], "answer": "other"}
+        if index is not None:
+            answer["questionItemId"] = json.dumps(["request_user_input_async", "call_1", index])
+        text = f"<send_user_message_question_reply>{json.dumps([answer])}</send_user_message_question_reply>"
+        reply = item({"type": "UserMessage", "content": [{"text": text}]})
+        assert pending_questions(parse_codex(jl(ask, reply)), ["? 1 question", "shift+← to answer"]) == [remaining]

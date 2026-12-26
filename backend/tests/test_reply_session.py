@@ -13,6 +13,7 @@ from backend.terminal.reply import (
     ANSWERING,
     QUEUED,
     BracketedPasteWatch,
+    QueuedQuestion,
     answerer_options,
     question_state,
     reply_input,
@@ -170,6 +171,38 @@ class TestReplyToQueuedQuestion:
         assert written(terminal) == ["\x1b[1;2D", "2"]
 
     @pytest.mark.asyncio
+    async def test_same_choices_on_a_different_question_do_not_accept_the_old_tap(self, temp_dir: Path):
+        session, terminal = codex_session(temp_dir)
+        draw(terminal, ["• Queued follow-up inputs", "  2 of 2", "", "  Delete the backup?", "",
+                        "  › 1. Yes", "    2. No", "    3. Other", "", CODEX_ANSWERER[-1]])
+        assert await reply_to_session(session, "Yes", QueuedQuestion("Run tests?", ["Yes", "No"]))
+        assert written(terminal) == []
+
+    @pytest.mark.asyncio
+    async def test_button_uses_the_exact_choice_even_when_labels_differ_only_by_case(self, temp_dir: Path):
+        session, terminal = codex_session(temp_dir)
+        draw(terminal, ["• Queued follow-up inputs", "  Which folder?", "",
+                        "  › 1. us", "    2. US", "    3. Other", "", CODEX_ANSWERER[-1]])
+        assert await reply_to_session(session, "US", QueuedQuestion("Which folder?", ["us", "US"])) is None
+        assert written(terminal) == ["2"]
+        assert await reply_to_session(session, "US", QueuedQuestion("Which folder?", ["US", "us"]))
+        assert written(terminal) == ["2"]
+
+    @pytest.mark.asyncio
+    async def test_a_stale_button_cannot_become_a_prompt_or_freeform_answer(self, temp_dir: Path):
+        session, terminal = codex_session(temp_dir)
+        draw(terminal, CODEX_ANSWERER)
+        assert await reply_to_session(session, "S", QueuedQuestion("Which colour do you prefer?", ["S", "L"]))
+        assert await reply_to_session(session, "Red", QueuedQuestion("Which colour do you prefer?", ["Red", "Blue"]))
+        draw(terminal, ["› Ask anything"])
+        assert await reply_to_session(session, "Red", QueuedQuestion("Which colour do you prefer?", ["Red", "Blue"]))
+        assert written(terminal) == []
+        draw(terminal, CODEX_ANSWERER)
+        question = QueuedQuestion("Which colour do you prefer?", ["Red", "Green, the one in the middle of the spectrum"])
+        assert await reply_to_session(session, "Red", question) is None
+        assert written(terminal) == ["1"]
+
+    @pytest.mark.asyncio
     async def test_anything_else_is_typed_under_other(self, temp_dir: Path):
         session, terminal = codex_session(temp_dir)
         assert await reply_to_session(session, "purple, please") is None
@@ -199,6 +232,17 @@ class TestReplyToQueuedQuestion:
 
 
 class TestReplyEndpoint:
+    def test_queued_tap_checks_the_wrapped_question_and_options(self, api_client, temp_dir: Path):
+        client, registry = api_client
+        session, terminal = codex_session(temp_dir)
+        registry._sessions["s"] = session
+        draw(terminal, ["• Queued follow-up inputs", "  1 of 2", "", "  Run the", "  tests?", "",
+                        "  › 1. Yes", "    2. No", "    3. Other", "", CODEX_ANSWERER[-1]])
+        question = {"title": "Run the tests?", "options": ["Yes", "No"]}
+        response = client.post("/api/sessions/s/reply", json={"text": "Yes", "question": question})
+        assert response.json() == {"ok": True, "reason": None}
+        assert written(terminal) == ["1"]
+
     def test_replies_to_any_session_over_http(self, api_client, temp_dir: Path):
         client, registry = api_client
         elsewhere = PTYSession(id="elsewhere", project_path=temp_dir)

@@ -80,9 +80,9 @@ export interface QuickDrawCallbacks {
    * `setMessages`, a failure to `messagesFailed`. False when the request
    * could not be sent.
    */
-  requestMessages?: (id: string, before?: number) => boolean;
+  requestMessages?: (id: string, token: symbol, before?: number) => boolean;
   /** Send `text` to the session's agent as a prompt: an answer picked for a question it asked. */
-  onReply?: (id: string, text: string) => void;
+  onReply?: (id: string, text: string, question?: Question) => void;
 }
 
 /** How long [end] waits for the tap that confirms it. */
@@ -145,8 +145,11 @@ const ANSWERER_PLACE = /^\s*(\d+) of (\d+)\s*$/;
  * are the last ones asked that no answer names, as many as the screen
  * counts. A reply answers the first of them.
  */
-export function queuedQuestions(messages: HistoryMessage[], screen: string[] | null): Question[] | null {
-  if (!screen || screen.some((line) => DIALOG_FOOTER.test(line))) return null;
+export function queuedQuestions(
+  messages: HistoryMessage[], screen: string[] | null, confirmed?: Question[],
+): Question[] | null {
+  if (screen?.some((line) => DIALOG_FOOTER.test(line))) return null;
+  if (!screen) return confirmed?.length ? confirmed : null;
   const answering = screen.some((line) => ANSWERER_FOOTER.test(line));
   if (!answering && !screen.some((line) => QUESTIONS_QUEUED.test(line))) return null;
   // An answerer that shows no place is on the only question.
@@ -157,6 +160,10 @@ export function queuedQuestions(messages: HistoryMessage[], screen: string[] | n
     if (place) waiting = Number(place[2]) - Number(place[1]) + 1;
     else if (count) waiting = Number(count[1]);
   }
+
+  // Listings and messages refresh independently. Either could be stale.
+  // Never choose a different first question based on a conflicting count.
+  if (confirmed) return confirmed.length && confirmed.length === waiting ? confirmed : null;
 
   const unanswered: Question[] = [];
   for (const m of messages) {
@@ -202,6 +209,7 @@ function diffCounts(diff: string): string {
 
 /** A page of a session's messages, as the backend sends it. */
 export interface MessagesPage {
+  queuedQuestions?: Question[];
   sessionId: string;
   messages: HistoryMessage[];
   start: number;
@@ -210,13 +218,30 @@ export interface MessagesPage {
 
 /** What the card has of a session's conversation: for one wait on the queue, for good on a session. */
 interface History {
+  // The same session can start another wait before its previous fetch returns.
+  token: symbol;
+  confirmedAt?: number;
+  awaitingQueue?: "waiting" | "refreshing";
+  queuedQuestions?: Question[];
   key: string;
   start: number;
   messages: HistoryMessage[];
   loading: boolean;
   /** A request for the latest page is on its way, and when the last one went. */
   refreshing: boolean;
+  earlierRequested?: boolean;
   fetchedAt: number;
+}
+
+function cardQuestions(history: History, screen: string[] | null) {
+  if (history.awaitingQueue) return null;
+  if (history.queuedQuestions?.length && (history.confirmedAt === undefined ||
+      Date.now() - history.confirmedAt >= 2 * FOCUS_REFRESH_MS)) return null;
+  const queued = queuedQuestions(history.messages, screen, history.queuedQuestions);
+  // A stale queue must not fall through to choices on the last chat message.
+  if (history.queuedQuestions?.length || queued) return queued && { questions: queued, queued: true };
+  const open = openQuestions(history.messages, screen);
+  return open && { questions: open, queued: false };
 }
 
 /** What a card shows: a kind of wait, or "open" for a session opened while it waits on nothing. */
@@ -346,6 +371,7 @@ export class QuickDrawScreen implements MobileScreen {
   private firstSeen = new Map<string, number>();
   private cleanupSwipe: (() => void) | null = null;
   private boundKeyHandler: ((e: KeyboardEvent) => void) | null = null;
+  private hidden = false;
   private refreshTimer: ReturnType<typeof setInterval> | null = null;
 
   /** The one session this screen shows, when it was opened on a session rather than as the queue. */
@@ -383,6 +409,7 @@ export class QuickDrawScreen implements MobileScreen {
   }
 
   render(): void {
+    if (this.hidden) return;
     const scroller = this.body.querySelector<HTMLElement>(".quick-draw-scroll");
     if (scroller && this.shownKey) {
       this.historyScroll = { key: this.shownKey, fromBottom: scroller.scrollHeight - scroller.scrollTop };
@@ -701,8 +728,9 @@ export class QuickDrawScreen implements MobileScreen {
 
     const lines = session.screen ?? null;
     const options = this.answerOptions(session, kind, lines);
-    const queued = options ? null : queuedQuestions(history.messages, lines);
-    const asked = options ? null : (queued ?? openQuestions(history.messages, lines));
+    const prompt = options ? null : cardQuestions(history, lines);
+    const asked = prompt?.questions;
+    const queued = prompt?.queued ? asked : null;
     // Codex retitles its terminal the same way for a question as for an
     // approval, so the wait is only known to be a question from what it asked.
     const header = this.headerLine(session, asked && kind === "permission" ? "question" : kind, now, mark);
@@ -767,7 +795,7 @@ export class QuickDrawScreen implements MobileScreen {
     if (reply && !reply.sending) {
       const notice = document.createElement("div");
       notice.className = "quick-draw-notice";
-      notice.textContent = `Not sent: ${reply.reason}. Your reply is back in the box.`;
+      notice.textContent = `Not sent: ${reply.reason}.`;
       scroll.appendChild(notice);
     } else if (refused) {
       const notice = document.createElement("div");
@@ -810,11 +838,13 @@ export class QuickDrawScreen implements MobileScreen {
     // One question with choices: each choice is a prompt that answers it.
     // Several questions need an answer to each, which is typed. Queued
     // questions are answered one at a time, so the first always has its own.
-    const choices = asked && (queued || asked.length === 1) && this.callbacks.onReply ? asked[0]!.options : [];
+    const choices = !reply?.sending && asked && (queued || asked.length === 1) && this.callbacks.onReply
+      ? asked[0]!.options : [];
     for (const choice of choices) {
       const el = this.addOption(dock, choice, "quick-draw-answer quick-draw-choice", () => {
         if (Date.now() - this.dealtAt < CARD_SETTLE_MS) return;
-        this.callbacks.onReply?.(session.id, choice);
+        if (history.queuedQuestions?.length) this.callbacks.onReply?.(session.id, choice, history.queuedQuestions[0]);
+        else this.callbacks.onReply?.(session.id, choice);
       });
       el.dataset["choice"] = choice;
     }
@@ -864,33 +894,47 @@ export class QuickDrawScreen implements MobileScreen {
     const h = this.history.get(session.id);
     if (!h) return null;
     if (this.answerOptions(session, cardKind(session) ?? "open", session.screen ?? null)) return null;
-    const screen = session.screen ?? null;
-    return queuedQuestions(h.messages, screen) ?? openQuestions(h.messages, screen);
+    return cardQuestions(h, session.screen ?? null)?.questions ?? null;
   }
 
   /** The history held for a session's current wait, asking for it when there is none. */
   private historyFor(session: QueueCardSession): History {
     // On the queue a card's conversation is for one wait; a session opened
     // on its own keeps one conversation as it moves between states.
-    const key = this.focus !== null ? session.id : waitKey(session);
+    const key = waitKey(session);
     const now = Date.now();
     let h = this.history.get(session.id);
+    if (h && h.key !== key && this.focus !== null) {
+      // Preserve scrollback across waits, never the preceding wait's choices.
+      h.key = key;
+      h.token = Symbol(key);
+      h.loading = h.refreshing = false;
+      h.fetchedAt = now - FOCUS_REFRESH_MS;
+      if (h.queuedQuestions?.length) h.awaitingQueue = "waiting";
+    }
     if (!h || h.key !== key) {
-      h = { key, start: 0, messages: [], loading: true, refreshing: false, fetchedAt: now };
+      h = { key, token: Symbol(key), start: 0, messages: [], loading: true, refreshing: false, fetchedAt: now };
       // Held only once asked for: an unsent request is tried again on the
       // next redraw rather than waited on.
-      if (this.callbacks.requestMessages?.(session.id)) this.history.set(session.id, h);
-    } else if (this.focus !== null && !h.loading && !h.refreshing && now - h.fetchedAt >= FOCUS_REFRESH_MS) {
+      if (this.callbacks.requestMessages?.(session.id, h.token)) this.history.set(session.id, h);
+    } else if (h.earlierRequested && !h.refreshing) {
+      this.loadEarlier(session);
+    } else if ((this.focus !== null || session.attention === "input" || h.awaitingQueue || h.queuedQuestions?.length) &&
+               !h.loading && !h.refreshing && now - h.fetchedAt >= FOCUS_REFRESH_MS) {
       h.fetchedAt = now;
-      h.refreshing = this.callbacks.requestMessages?.(session.id) ?? false;
+      h.refreshing = this.callbacks.requestMessages?.(session.id, h.token) ?? false;
+      if (h.refreshing && h.awaitingQueue) h.awaitingQueue = "refreshing";
     }
     return h;
   }
 
   private loadEarlier(session: QueueCardSession): void {
     const h = this.history.get(session.id);
-    if (!h || h.loading || h.start <= 0) return;
-    h.loading = this.callbacks.requestMessages?.(session.id, h.start) ?? false;
+    if (this.hidden || !h || h.loading) return;
+    // A scroll at the top may be the last event until older rows arrive.
+    h.earlierRequested = h.refreshing;
+    if (h.refreshing || h.start <= 0) return;
+    h.loading = this.callbacks.requestMessages?.(session.id, h.token, h.start) ?? false;
   }
 
   private renderHistory(scroll: HTMLElement, sessionId: string, h: History, omitLast: boolean): void {
@@ -999,9 +1043,17 @@ export class QuickDrawScreen implements MobileScreen {
   }
 
   /** A page of a session's conversation arrived: an earlier page goes in front. */
-  setMessages(page: MessagesPage): void {
+  setMessages(page: MessagesPage, token?: symbol): void {
     const h = this.history.get(page.sessionId);
-    if (!h) return;
+    if (!h || (token && token !== h.token)) return;
+    if (h.refreshing || !h.messages.length) h.fetchedAt = Date.now();
+    if (page.queuedQuestions !== undefined || page.start + page.messages.length === page.total) {
+      h.confirmedAt = Date.now();
+      if (page.queuedQuestions) h.queuedQuestions = page.queuedQuestions;
+      else delete h.queuedQuestions;
+      // Only a refresh started after submission can re-enable the choices.
+      if (h.awaitingQueue === "refreshing") delete h.awaitingQueue;
+    }
     if (page.total < h.start + h.messages.length) {
       // Shorter than what is held: the session began another conversation
       // (/clear, /resume), and none of the old one belongs with it.
@@ -1019,18 +1071,22 @@ export class QuickDrawScreen implements MobileScreen {
       h.messages = page.messages;
       h.start = page.start;
     }
+
     h.loading = false;
     h.refreshing = false;
     this.render();
   }
 
   /** A page of `id`'s conversation could not be fetched: the next redraw asks again. */
-  messagesFailed(id: string): void {
+  messagesFailed(id: string, token?: symbol): void {
     const h = this.history.get(id);
-    if (!h) return;
+    if (!h || (token && token !== h.token)) return;
     if (h.messages.length === 0) this.history.delete(id);
+    if (h.refreshing) h.fetchedAt = Date.now();
     h.loading = false;
     h.refreshing = false;
+    if (h.queuedQuestions?.length) delete h.confirmedAt;
+    if (h.messages.length && (h.queuedQuestions?.length || h.earlierRequested)) this.render();
   }
 
   /**
@@ -1107,6 +1163,13 @@ export class QuickDrawScreen implements MobileScreen {
   /** A reply reached the card in hand: deal the next one. */
   replied(id: string): void {
     this.replyState.delete(id);
+    // A focused conversation or a raised keyboard can keep the card on
+    // screen after submission. Wait for Codex to advance the queue.
+    const h = this.history.get(id);
+    if (h?.queuedQuestions?.length) {
+      h.awaitingQueue = "waiting";
+      h.fetchedAt = Date.now();
+    }
     if (this.shownKey && this.shownKey.startsWith(`${id}@`)) this.answered.add(this.shownKey);
     this.render();
   }
@@ -1182,6 +1245,7 @@ export class QuickDrawScreen implements MobileScreen {
   }
 
   onShow(): void {
+    this.hidden = false;
     this.render();
     this.callbacks.requestRefresh();
     this.refreshTimer = setInterval(() => this.callbacks.requestRefresh(), QUEUE_REFRESH_MS);
@@ -1198,6 +1262,7 @@ export class QuickDrawScreen implements MobileScreen {
   }
 
   onHide(): void {
+    this.hidden = true;
     // Off screen, the queue is no longer where typed text goes.
     if (this.replyTo) {
       this.replyTo = null;
@@ -1217,6 +1282,7 @@ export class QuickDrawScreen implements MobileScreen {
 
   dispose(): void {
     this.onHide();
+    this.history.clear();
     if (this.endTimer) clearTimeout(this.endTimer);
     this.optionEls = [];
     this.actions = [];

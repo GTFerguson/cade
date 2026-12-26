@@ -69,6 +69,17 @@ describe("the queue's HTTP requests", () => {
     expect(await queueApi.end("s")).toBe("CADE refused it (401)");
   });
 
+  it("sends the displayed choices only for queued button taps", async () => {
+    const fetch = vi.fn((_url: string, _init: RequestInit) => json({ ok: true }));
+    vi.stubGlobal("fetch", fetch);
+    const question = { title: "Which colour?", options: ["Red", "Green"] };
+    await queueApi.reply("s", "Red", question);
+    await queueApi.reply("s", "purple");
+    expect(fetch.mock.calls.map(([, init]) => JSON.parse(init.body as string))).toEqual([
+      { text: "Red", question }, { text: "purple" },
+    ]);
+  });
+
   it("posts an answer and reads back whether it went in", async () => {
     const fetch = vi.fn((_url: string, _init: RequestInit) => json({ ok: true, reason: null }));
     vi.stubGlobal("fetch", fetch);

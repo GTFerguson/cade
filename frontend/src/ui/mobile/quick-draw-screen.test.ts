@@ -789,7 +789,7 @@ describe("the conversation on the card in hand", () => {
 
   it("asks for the latest messages of the card dealt", () => {
     const { requestMessages } = withHistory([finished]);
-    expect(requestMessages).toHaveBeenCalledWith("f");
+    expect(requestMessages).toHaveBeenCalledWith("f", expect.any(Symbol));
   });
 
   it("shows the messages leading to the wait, the question still asked last", () => {
@@ -820,6 +820,26 @@ describe("the conversation on the card in hand", () => {
     expect(screen.element.querySelector(".quick-draw-message")).toBeNull();
   });
 
+  it("serves a scroll to the top before another slow refresh", () => {
+    const { screen, requestMessages } = withHistory([asking]);
+    const page = { sessionId: "q", start: 33, total: 53, messages: [{ role: "assistant" as const, text: "late" }] };
+    screen.setMessages(page);
+    vi.advanceTimersByTime(FOCUS_REFRESH_MS);
+    screen.render();
+    screen.element.querySelector(".quick-draw-scroll")!.dispatchEvent(new Event("scroll"));
+    vi.advanceTimersByTime(FOCUS_REFRESH_MS + 200);
+    screen.setMessages(page);
+    expect(requestMessages).toHaveBeenLastCalledWith("q", expect.any(Symbol), 33);
+  });
+
+  it("stops fetching when a slow response arrives after disposal", () => {
+    const { screen, requestMessages } = withHistory([asking]);
+    screen.dispose();
+    vi.advanceTimersByTime(FOCUS_REFRESH_MS + 200);
+    screen.setMessages({ sessionId: "q", start: 33, total: 53, messages: [{ role: "assistant", text: "late" }] });
+    expect(requestMessages).toHaveBeenCalledTimes(1);
+  });
+
   it("puts an earlier page in front, and asks for it only once", () => {
     const { screen, requestMessages, texts } = withHistory([finished]);
     screen.setMessages({ sessionId: "f", start: 20, total: 40, messages: [{ role: "assistant", text: "late" }] });
@@ -827,7 +847,7 @@ describe("the conversation on the card in hand", () => {
     const scroll = screen.element.querySelector<HTMLElement>(".quick-draw-scroll")!;
     scroll.dispatchEvent(new Event("scroll"));
     scroll.dispatchEvent(new Event("scroll"));
-    expect(requestMessages).toHaveBeenLastCalledWith("f", 20);
+    expect(requestMessages).toHaveBeenLastCalledWith("f", expect.any(Symbol), 20);
     expect(requestMessages).toHaveBeenCalledTimes(2);
     screen.setMessages({ sessionId: "f", start: 0, total: 40, messages: [{ role: "user", text: "early" }] });
     expect(texts()).toEqual([["user", "early"], ["assistant", "late"]]);
@@ -970,7 +990,7 @@ describe("a session opened on its own", () => {
     vi.setSystemTime(new Date(1_000_000 + FOCUS_REFRESH_MS));
     screen.render();
     expect(requestMessages).toHaveBeenCalledTimes(2);
-    expect(requestMessages).toHaveBeenLastCalledWith("w");
+    expect(requestMessages).toHaveBeenLastCalledWith("w", expect.any(Symbol));
     screen.setMessages({ sessionId: "w", start: 11, total: 13, messages: [{ role: "assistant", text: "b" }, { role: "assistant", text: "c" }] });
     const texts = [...screen.element.querySelectorAll<HTMLElement>(".quick-draw-msg")].map((m) => m.textContent);
     expect(texts).toEqual(["early", "earlier", "a", "b", "c"]);
@@ -1174,6 +1194,130 @@ describe("a question Codex queued while it carries on working", () => {
     screen.setMessages({ sessionId: "q", start: 0, total: messages.length, messages });
     return { screen, onReply, onReplyTarget };
   }
+
+  it("disables cached choices on wake and after a failed refresh without a screen", () => {
+    const screen = new QuickDrawScreen({
+      getSessions: () => [{ ...waiting, attention: "working" }], onGoTo: vi.fn(), onAnswer: vi.fn(),
+      onBack: vi.fn(), requestRefresh: vi.fn(), requestMessages: () => true, onReply: vi.fn(),
+    }, { focus: "q" });
+    screen.render();
+    const page = { sessionId: "q", start: 52, total: 53, messages: [working] };
+    screen.setMessages({ ...page, queuedQuestions: [colour] });
+    const choice = () => screen.element.querySelector(".quick-draw-choice")?.textContent;
+    expect(choice()).toContain("Red");
+    vi.advanceTimersByTime(3600000);
+    screen.render();
+    expect(choice()).toBeUndefined();
+    screen.messagesFailed("q");
+    screen.render();
+    expect(choice()).toBeUndefined();
+    vi.advanceTimersByTime(FOCUS_REFRESH_MS);
+    screen.render();
+    screen.setMessages({ ...page, queuedQuestions: [size] });
+    expect(choice()).toContain("S");
+    vi.advanceTimersByTime(FOCUS_REFRESH_MS);
+    screen.render();
+    screen.messagesFailed("q");
+    expect(choice()).toBeUndefined();
+  });
+
+  it("hides stale answers when the desktop advances before a focused refresh succeeds", () => {
+    let session = { ...waiting, screen: queuedScreen("2 questions") };
+    const screen = new QuickDrawScreen({
+      getSessions: () => [session], onGoTo: vi.fn(), onAnswer: vi.fn(), onBack: vi.fn(),
+      requestRefresh: vi.fn(), requestMessages: () => true, onReply: vi.fn(),
+    }, { focus: "q" });
+    const page = { sessionId: "q", start: 0, total: 1,
+      messages: [{ role: "assistant" as const, text: colour.title, questions: [colour] }] };
+    screen.render();
+    screen.setMessages({ ...page, queuedQuestions: [colour, size] });
+    const choice = () => screen.element.querySelector(".quick-draw-choice")?.textContent;
+    expect(choice()).toContain("Red");
+    session = { ...session, screen: ["  2 of 2", "Which size?", "enter submit  ^] skip"] };
+    vi.advanceTimersByTime(FOCUS_REFRESH_MS);
+    screen.render();
+    expect(choice()).toBeUndefined();
+    screen.messagesFailed("q");
+    screen.render();
+    expect(choice()).toBeUndefined();
+    screen.setMessages({ ...page, queuedQuestions: [size] });
+    expect(choice()).toContain("S");
+    session = { ...session, attentionAt: 24, screen: queuedScreen("1 question") };
+    screen.render();
+    expect(choice()).toBeUndefined();
+  });
+
+  it("ignores a delayed history page and failure from the previous wait", () => {
+    let session = { ...waiting, screen: queuedScreen("1 question") };
+    const requests: symbol[] = [];
+    const screen = new QuickDrawScreen({
+      getSessions: () => [session], onGoTo: vi.fn(), onAnswer: vi.fn(), onBack: vi.fn(),
+      requestRefresh: vi.fn(), requestMessages: (_id, token) => { requests.push(token); return true; },
+      onReply: vi.fn(),
+    });
+    const page = { sessionId: "q", start: 52, total: 53, messages: [working] };
+    screen.render();
+    screen.setMessages({ ...page, queuedQuestions: [colour] }, requests[0]);
+    vi.advanceTimersByTime(FOCUS_REFRESH_MS);
+    screen.render();
+    screen.replySending("q");
+    screen.replied("q");
+    session = { ...session, attentionAt: 22 };
+    screen.render();
+    expect(requests).toHaveLength(3);
+    screen.messagesFailed("q", requests[1]);
+    screen.setMessages({ ...page, queuedQuestions: [size] }, requests[2]);
+    screen.setMessages({ ...page, queuedQuestions: [colour] }, requests[1]);
+    expect(screen.element.querySelector(".quick-draw-choice")?.textContent).toContain("S");
+  });
+
+  it.each([true, false])("retires submitted choices until the next refresh (focus %s)", (focus) => {
+    let session: QueueCardSession = { ...waiting, screen: queuedScreen("1 question") };
+    const screen = new QuickDrawScreen({
+      getSessions: () => [session], onGoTo: vi.fn(), onAnswer: vi.fn(), onBack: vi.fn(),
+      requestRefresh: vi.fn(), requestMessages: () => true, onReply: vi.fn(),
+    }, focus ? { focus: "q" } : {});
+    screen.render();
+    const page = { sessionId: "q", start: 52, total: 53, messages: [working] };
+    screen.setMessages({ ...page, queuedQuestions: [colour] });
+    const choices = () => screen.element.querySelector(".quick-draw-choice");
+    expect(choices()).not.toBeNull();
+    screen.setComposing(true);
+    vi.advanceTimersByTime(FOCUS_REFRESH_MS);
+    screen.render();
+    screen.replySending("q");
+    expect(choices()).toBeNull();
+    session = { ...waiting, attention: "working" };
+    screen.replied("q");
+    expect(choices()).toBeNull();
+    // The refresh started before submission and still shows the old queue.
+    screen.setMessages({ ...page, queuedQuestions: [colour] });
+    expect(choices()).toBeNull();
+    vi.advanceTimersByTime(FOCUS_REFRESH_MS);
+    screen.render();
+    screen.setMessages({ ...page, queuedQuestions: [size] });
+    expect(choices()?.textContent).toContain("S");
+  });
+
+  it("uses the live queue while the working session listing omits its screen", () => {
+    expect(queuedQuestions([working], null, [colour])).toEqual([colour]);
+    expect(queuedQuestions([working], queuedScreen("1 question"), [colour, size])).toBeNull();
+    expect(queuedQuestions([working], null, [])).toBeNull();
+    expect(queuedQuestions([working], ["enter to confirm"], [colour])).toBeNull();
+  });
+
+  it("shows a queued question outside the loaded page after reconnecting", () => {
+    const { screen, onReply } = card([working], queuedScreen("1 question"));
+    screen.setMessages({ sessionId: "q", start: 52, total: 53, messages: [working], queuedQuestions: [colour] });
+    expect(screen.element.querySelector(".quick-draw-message")?.textContent).toBe(colour.title);
+    expect(screen.replyTarget()?.id).toBe("q");
+    screen.setMessages({ sessionId: "q", start: 51, total: 53, messages: [working] });
+    settle();
+    screen.element.querySelector<HTMLElement>('[data-choice="Green"]')!.click();
+    expect(onReply).toHaveBeenCalledWith("q", "Green", colour);
+    screen.setMessages({ sessionId: "q", start: 53, total: 54, messages: [working], queuedQuestions: [] });
+    expect(screen.element.querySelector(".quick-draw-choice")).toBeNull();
+  });
 
   it("finds the question under the work done since it was asked", () => {
     const messages: HistoryMessage[] = [{ role: "assistant", text: "Which colour?", questions: [colour] }, working];
