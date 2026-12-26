@@ -25,3 +25,20 @@ it("preserves literal hash and percent in inline filenames", async () => {
   root.querySelector("a")!.click();
   expect(open).toHaveBeenCalledWith("docs/a#%20.png");
 });
+
+it("preserves hidden directories in plain paths including CADE canvas output", async () => {
+  const root = document.createElement("div");
+  const open = vi.fn();
+  await renderMarkdown(root, "See .cade/canvas/demo.html and .github/workflows/build.yml.", open);
+  root.querySelectorAll<HTMLElement>(".chat-file-link").forEach((link) => link.click());
+  expect(open.mock.calls).toEqual([[".cade/canvas/demo.html"], [".github/workflows/build.yml"]]);
+});
+
+it("recognises root filenames with line references without enabling URI schemes", async () => {
+  const root = document.createElement("div");
+  const open = vi.fn();
+  await renderMarkdown(root, "[readme](README.md:22) `report.html:3:4` [bad](javascript:22)", open);
+  root.querySelectorAll("a").forEach((link) => link.click());
+  expect(open.mock.calls).toEqual([["README.md"], ["report.html"]]);
+  expect(root.querySelector('[href^="javascript:"]')).toBeNull();
+});

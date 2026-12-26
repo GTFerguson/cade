@@ -3,6 +3,8 @@ import { linkifyElement, patchLinks } from "@core/chat/linkify";
 import { MarkdownRenderer } from "@core/chat/markdown-renderer";
 
 let markdown: MarkdownRenderer | null = null;
+const lineSuffix = /:\d+(?::\d+)?$/;
+const documentName = /^[^\s/:]+\.(?:html?|png|jpe?g|gif|webp|bmp|ico|avif|pdf|md)$/i;
 
 // DOMPurify drops file: URLs. Convert local ones before validation on a
 // private instance so no other renderer inherits this policy.
@@ -10,6 +12,10 @@ const cleaner = DOMPurify();
 cleaner.addHook("uponSanitizeAttribute", (node, attr) => {
   if (!(node.nodeName === "A" && attr.attrName === "href") &&
       !(node.nodeName === "IMG" && attr.attrName === "src")) return;
+  // A filename followed by a line number looks like a URI scheme to
+  // the sanitizer. Only strip the suffix for recognised filenames.
+  const name = attr.attrValue.replace(lineSuffix, "");
+  if (documentName.test(name)) attr.attrValue = name;
   if (!/^file:\/\//i.test(attr.attrValue)) return;
   try {
     const url = new URL(attr.attrValue);
@@ -43,15 +49,15 @@ function linkFiles(root: HTMLElement, open?: (path: string) => void): void {
   }
   for (const code of root.querySelectorAll("code")) {
     if (code.closest("pre, a")) continue;
-    const path = code.textContent?.trim();
+    const path = code.textContent?.trim().replace(lineSuffix, "");
     // A dotted identifier like Room.enter is common in inline code.
     if (!path || /\s|^\w+:/.test(path)) continue;
-    if (/\/.*\.\w+(?::\d+(?::\d+)?)?$/.test(path) || /\.(?:html?|png|jpe?g|gif|webp|avif|pdf|md)$/i.test(path)) {
-      code.replaceChildren(fileLink(encodeURIComponent(path.replace(/:\d+(?::\d+)?$/, "")), path));
+    if (/\/.*\.\w+$/.test(path) || documentName.test(path)) {
+      code.replaceChildren(fileLink(encodeURIComponent(path), code.textContent ?? path));
     }
   }
   patchLinks(root, (href) => {
-    let path = href.split(/[?#]/, 1)[0]!.replace(/:\d+(?::\d+)?$/, "");
+    let path = href.split(/[?#]/, 1)[0]!.replace(lineSuffix, "");
     if (!path) return;
     try {
       path = decodeURIComponent(path);
