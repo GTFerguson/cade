@@ -413,7 +413,8 @@ def build_file_payload(file_path: Path, path_label: str) -> dict:
     as latin-1 and pushed through the syntax highlighter, which locked up
     the viewer.
     """
-    kind = _binary_kind(file_path)
+    # A project link may give an extensionless asset its display format.
+    kind = _BINARY_TYPES.get(Path(path_label).suffix.lower()) or _binary_kind(file_path)
     if kind is None:
         content = _read_text_lenient(file_path, path_label)
         return {
