@@ -318,42 +318,6 @@ class TestCodexThreadFromTitle:
         assert session_transcript(s, [s, other]) is None
 
 
-class TestMessagesEndpoint:
-    def test_the_latest_page_of_any_sessions_messages(self, api_client, temp_dir: Path):
-        client, registry = api_client
-        f = temp_dir / "t.jsonl"
-        f.write_text("\n".join(CLAUDE) + "\n")
-        other = PTYSession(id="other", project_path=temp_dir)
-        other.transcript_path = str(f)
-        registry._sessions["other"] = other
-
-        reply = client.get("/api/sessions/other/messages?limit=2").json()
-
-        assert reply["sessionId"] == "other"
-        assert reply["total"] == 4 and reply["start"] == 2
-        assert [m["text"] for m in reply["messages"]] == ["Bash: npx vitest run ws-client", "Red or blue?"]
-
-    def test_the_page_before_an_index(self, api_client, temp_dir: Path):
-        client, registry = api_client
-        f = temp_dir / "t.jsonl"
-        f.write_text("\n".join(CLAUDE) + "\n")
-        s = PTYSession(id="s", project_path=temp_dir)
-        s.transcript_path = str(f)
-        registry._sessions["s"] = s
-        reply = client.get("/api/sessions/s/messages?before=2&limit=2").json()
-        assert reply["start"] == 0 and len(reply["messages"]) == 2
-
-    def test_a_session_without_a_known_transcript_has_no_messages(self, api_client, temp_dir: Path):
-        client, registry = api_client
-        registry._sessions["s"] = PTYSession(id="s", project_path=temp_dir)
-        reply = client.get("/api/sessions/s/messages").json()
-        assert reply["messages"] == [] and reply["total"] == 0
-
-    def test_an_unknown_session_is_404(self, api_client):
-        client, _ = api_client
-        assert client.get("/api/sessions/nope/messages").status_code == 404
-
-
 class TestSessionFile:
     def test_preview_uses_the_named_sessions_project(self, api_client, temp_dir: Path):
         client, registry = api_client
@@ -388,3 +352,39 @@ class TestSessionFile:
         client, _ = api_client
         monkeypatch.setattr(get_config(), "auth_enabled", True)
         assert client.get("/api/sessions/s/file?path=file.html").status_code == 401
+
+
+class TestMessagesEndpoint:
+    def test_the_latest_page_of_any_sessions_messages(self, api_client, temp_dir: Path):
+        client, registry = api_client
+        f = temp_dir / "t.jsonl"
+        f.write_text("\n".join(CLAUDE) + "\n")
+        other = PTYSession(id="other", project_path=temp_dir)
+        other.transcript_path = str(f)
+        registry._sessions["other"] = other
+
+        reply = client.get("/api/sessions/other/messages?limit=2").json()
+
+        assert reply["sessionId"] == "other"
+        assert reply["total"] == 4 and reply["start"] == 2
+        assert [m["text"] for m in reply["messages"]] == ["Bash: npx vitest run ws-client", "Red or blue?"]
+
+    def test_the_page_before_an_index(self, api_client, temp_dir: Path):
+        client, registry = api_client
+        f = temp_dir / "t.jsonl"
+        f.write_text("\n".join(CLAUDE) + "\n")
+        s = PTYSession(id="s", project_path=temp_dir)
+        s.transcript_path = str(f)
+        registry._sessions["s"] = s
+        reply = client.get("/api/sessions/s/messages?before=2&limit=2").json()
+        assert reply["start"] == 0 and len(reply["messages"]) == 2
+
+    def test_a_session_without_a_known_transcript_has_no_messages(self, api_client, temp_dir: Path):
+        client, registry = api_client
+        registry._sessions["s"] = PTYSession(id="s", project_path=temp_dir)
+        reply = client.get("/api/sessions/s/messages").json()
+        assert reply["messages"] == [] and reply["total"] == 0
+
+    def test_an_unknown_session_is_404(self, api_client):
+        client, _ = api_client
+        assert client.get("/api/sessions/nope/messages").status_code == 404

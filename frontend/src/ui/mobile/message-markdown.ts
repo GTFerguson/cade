@@ -75,8 +75,10 @@ export async function renderMarkdown(el: HTMLElement, text: string, open?: (path
   const html = await markdown.mertex.render(text);
   // Both transcript replies and files may quote untrusted HTML.
   const root = cleaner.sanitize(html, { RETURN_DOM: true, FORBID_TAGS: ["style"] });
-  for (const styled of root.querySelectorAll("[style]")) styled.removeAttribute("style");
-  if (root instanceof HTMLElement) linkFiles(root, open);
+  if (root instanceof HTMLElement) {
+    for (const styled of root.querySelectorAll("[style]")) styled.removeAttribute("style");
+    linkFiles(root, open);
+  }
   el.replaceChildren(...root.childNodes);
   el.classList.add("rendered");
 }
