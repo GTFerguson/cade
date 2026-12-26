@@ -15,8 +15,7 @@
  */
 
 import { MenuNav, escapeHtml } from "@core/ui/menu-nav";
-import DOMPurify from "dompurify";
-import { MarkdownRenderer } from "@core/chat/markdown-renderer";
+import { renderMarkdown } from "./message-markdown";
 import { STATUS_DISPLAY } from "../../tabs/tab-bar";
 import type { AttentionKind, AttentionState } from "../../types";
 import type { MobileScreen } from "./screen-manager";
@@ -59,6 +58,7 @@ export const ANSWERABLE_AGENTS = new Set(["claude-code", "codex"]);
 
 export interface QuickDrawCallbacks {
   getSessions: () => QueueCardSession[];
+  onFile?: (sessionId: string, path: string) => void;
   onGoTo: (id: string) => void;
   /**
    * Pick a dialog option in the session's agent by its key; `label` is the
@@ -265,21 +265,6 @@ function shownState(session: QueueCardSession, kind: ShownKind): { state: keyof 
     return session.attention === "working" ? { state: "working", says: "working" } : { state: "none", says: "quiet" };
   }
   return { state: kind === "finished" ? "idle" : "input", says: KIND_SAYS[kind] };
-}
-
-let markdown: MarkdownRenderer | null = null;
-
-/**
- * Render an agent's text as markdown into `el`. The text is the agent's,
- * which can quote anything it read, web pages included, so the HTML is
- * cleaned before it reaches the page: mertex.md sanitizes only when
- * DOMPurify is installed globally, and CADE does not install it.
- */
-async function renderMarkdown(el: HTMLElement, text: string): Promise<void> {
-  markdown ??= new MarkdownRenderer();
-  const html = await markdown.mertex.render(text);
-  el.innerHTML = DOMPurify.sanitize(html);
-  el.classList.add("rendered");
 }
 
 /** One row's first line: status glyph, group and name, then `right` (already escaped HTML). */
@@ -863,7 +848,9 @@ export class QuickDrawScreen implements MobileScreen {
   private async renderMarkdownIn(body: HTMLElement): Promise<void> {
     const pending = [...body.querySelectorAll<HTMLElement>(".quick-draw-md:not(.rendered)")];
     if (pending.length === 0) return;
-    await Promise.all(pending.map((el) => renderMarkdown(el, el.textContent ?? "").catch(() => undefined)));
+    const session = body.querySelector<HTMLElement>(".quick-draw-card")?.dataset["session"];
+    const open = session ? (path: string) => this.callbacks.onFile?.(session, path) : undefined;
+    await Promise.all(pending.map((el) => renderMarkdown(el, el.textContent ?? "", open).catch(() => undefined)));
     // Rendering changes the heights: put the conversation back where it was.
     const scroll = body.querySelector<HTMLElement>(".quick-draw-scroll");
     if (scroll && body === this.body) {

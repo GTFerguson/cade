@@ -59,7 +59,8 @@ from backend.config import Config, get_config, set_config
 from backend.login_page import get_login_page_html
 from backend.terminal.connections import get_connection_manager
 from backend.connection_registry import get_connection_registry
-from backend.files.tree import build_file_payload
+from backend.errors import FileError
+from backend.files.tree import build_file_payload, read_file_payload
 from backend.protocol import MessageType
 from backend.terminal.sessions import get_registry
 from backend import upgrade as upgrade_mod
@@ -1001,6 +1002,25 @@ def create_app(config: Config | None = None) -> FastAPI:
     # The phone's queue answers and replies over HTTP rather than its
     # sockets: a phone's sockets die while it sleeps and take seconds to come
     # back once it wakes, and a request made then would wait on them.
+
+    @app.get("/api/sessions/{session_id}/file")
+    async def session_file(
+        session_id: str, path: str, cade_session: str | None = Cookie(default=None),
+    ) -> JSONResponse:
+        """Preview a conversation link even when the phone has no tab on its project."""
+        import asyncio
+
+        cfg = get_config()
+        if cfg.auth_enabled and not validate_session_cookie(cade_session or "", cfg):
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        session = get_registry().get(session_id)
+        if session is None:
+            return JSONResponse({"error": "No such session"}, status_code=404)
+        try:
+            payload = await asyncio.to_thread(read_file_payload, session.project_path, path)
+        except (FileError, OSError, ValueError):
+            return JSONResponse({"error": "File unavailable in this project"}, status_code=404)
+        return JSONResponse(payload, headers={"Cache-Control": "no-store"})
 
     @app.get("/api/sessions/{session_id}/messages")
     async def session_messages(
