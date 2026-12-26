@@ -623,9 +623,9 @@ export class MobileUI implements Component {
    * The card is dealt away only once the backend says the reply was typed
    * in; otherwise it stays, says why, and the text goes back in the box.
    */
-  private replyFromQueue(queue: QuickDrawScreen, sessionId: string, text: string): void {
+  private replyFromQueue(queue: QuickDrawScreen, sessionId: string, text: string, choices?: string[]): void {
     queue.replySending(sessionId);
-    void queueApi.reply(sessionId, text).then((reason) => {
+    void queueApi.reply(sessionId, text, choices).then((reason) => {
       if (reason === null) {
         queue.replied(sessionId);
         this.requestSessions();
@@ -633,7 +633,7 @@ export class MobileUI implements Component {
       }
       // The text goes back first: back in the box, it holds the card, so
       // the refusal cannot deal another card under it.
-      this.toolbar?.restoreComposer(text);
+      if (!choices) this.toolbar?.restoreComposer(text);
       queue.replyFailed(sessionId, reason);
       this.callbacks.getActiveWs().sendDiagnostic("reply-not-sent", `session ${sessionId}: ${reason}`);
     });
@@ -815,11 +815,11 @@ export class MobileUI implements Component {
       getSessions: () => this.queueSessions(),
       onFile: (id: string, path: string) => this.previewFile(id, path),
       onAnswer: (id: string, key: string, label: string) => this.answerFromQueue(screen(), id, key, label),
-      onReply: (id: string, text: string) => this.replyFromQueue(screen(), id, text),
-      requestMessages: (id: string, before?: number) => {
+      onReply: (id: string, text: string, choices?: string[]) => this.replyFromQueue(screen(), id, text, choices),
+      requestMessages: (id: string, token: symbol, before?: number) => {
         void queueApi.messages(id, before).then((page) => {
-          if (page) screen().setMessages(page);
-          else screen().messagesFailed(id);
+          if (page) screen().setMessages(page, token);
+          else screen().messagesFailed(id, token);
         });
         return true;
       },

@@ -170,6 +170,19 @@ class TestReplyToQueuedQuestion:
         assert written(terminal) == ["\x1b[1;2D", "2"]
 
     @pytest.mark.asyncio
+    async def test_a_stale_button_cannot_become_a_prompt_or_freeform_answer(self, temp_dir: Path):
+        session, terminal = codex_session(temp_dir)
+        draw(terminal, CODEX_ANSWERER)
+        assert await reply_to_session(session, "S", ["S", "L"])
+        assert await reply_to_session(session, "Red", ["Red", "Blue"])
+        draw(terminal, ["› Ask anything"])
+        assert await reply_to_session(session, "Red", ["Red", "Blue"])
+        assert written(terminal) == []
+        draw(terminal, CODEX_ANSWERER)
+        assert await reply_to_session(session, "Red", ["Red", "Green, the one in the middle of the spectrum"]) is None
+        assert written(terminal) == ["1"]
+
+    @pytest.mark.asyncio
     async def test_anything_else_is_typed_under_other(self, temp_dir: Path):
         session, terminal = codex_session(temp_dir)
         assert await reply_to_session(session, "purple, please") is None

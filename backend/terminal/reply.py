@@ -65,7 +65,7 @@ def reply_refusal(session, text: str) -> str | None:
     return None
 
 
-async def reply_to_session(session, text: str) -> str | None:
+async def reply_to_session(session, text: str, choices: list[str] | None = None) -> str | None:
     """Type a reply into the session's agent terminal.
 
     Returns why it was not typed in, or None once it was.
@@ -86,9 +86,11 @@ async def reply_to_session(session, text: str) -> str | None:
         return reason
     terminal = session.get_terminal(SessionKey.CLAUDE)
     if question_state(await terminal.screen.lines(terminal)) is not None:
-        reason = await _answer_queued_question(terminal, text)
+        reason = await _answer_queued_question(terminal, text, choices)
         if reason is not None:
             return reason
+    elif choices is not None:
+        return "Codex is no longer asking that question"
     else:
         typed = reply_input(text, terminal.paste_watch.enabled)
         terminal.input_trace.record("queue reply", typed)
@@ -172,7 +174,7 @@ def _same_answer(a: str, b: str) -> bool:
     return " ".join(a.split()).casefold() == " ".join(b.split()).casefold()
 
 
-async def _answer_queued_question(terminal, text: str) -> str | None:
+async def _answer_queued_question(terminal, text: str, choices: list[str] | None) -> str | None:
     """Answer the first question Codex has queued, in its answerer.
 
     `text` naming one of the question's choices picks it by its number, which
@@ -194,6 +196,14 @@ async def _answer_queued_question(terminal, text: str) -> str | None:
     options = answerer_options(lines)
     typed_answer = reply_input(text, terminal.paste_watch.enabled)
     picked = next((key for key, label in options if _same_answer(label, text)), None)
+    if choices is not None:
+        # A tap on an old card must never be submitted through Other.
+        labels = [label for _, label in options]
+        if labels and _same_answer(labels[-1], _OTHER_ANSWER):
+            labels.pop()
+        if (not picked or text not in choices or len(choices) != len(labels)
+                or not all(_same_answer(a, b) for a, b in zip(choices, labels))):
+            return "Codex's choices changed. Wait for the question to refresh"
     if picked is not None:
         typed = picked
     elif not options:

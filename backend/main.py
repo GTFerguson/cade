@@ -520,6 +520,7 @@ class ReplyRequest(BaseModel):
     """A reply from the phone's queue to a session's finished turn."""
 
     text: str
+    choices: list[str] | None = None
 
 
 class AnswerRequest(BaseModel):
@@ -1039,6 +1040,7 @@ def create_app(config: Config | None = None) -> FastAPI:
         from backend.terminal.transcript import (
             DEFAULT_PAGE,
             page,
+            pending_questions,
             read_messages,
             session_transcript,
         )
@@ -1060,9 +1062,21 @@ def create_app(config: Config | None = None) -> FastAPI:
             before,
             limit if limit is not None and 0 < limit <= 200 else DEFAULT_PAGE,
         )
+        extra = {}
+        if before is None and where and where[1] == "codex":
+            from backend.protocol import SessionKey
+
+            # A transcript can outlive the actual queue. Check the live terminal
+            # even when its title says working and the listing omits its screen.
+            terminal = session.get_terminal(SessionKey.CLAUDE)
+            queued = []
+            if terminal and not terminal.exited and any(m.questions for m in reversed(messages)):
+                queued = pending_questions(messages, await terminal.screen.lines(terminal))
+            extra["queuedQuestions"] = queued
         return JSONResponse({
             "sessionId": session.id,
             "messages": [m.to_dict() for m in chunk],
+            **extra,
             "start": start,
             "total": len(messages),
             "attentionAt": session.attention_at,
@@ -1081,7 +1095,7 @@ def create_app(config: Config | None = None) -> FastAPI:
         cfg = get_config()
         if cfg.auth_enabled and not validate_session_cookie(cade_session or "", cfg):
             return JSONResponse({"error": "Unauthorized"}, status_code=401)
-        reason = await reply_to_session(get_registry().get(session_id), body.text)
+        reason = await reply_to_session(get_registry().get(session_id), body.text, body.choices)
         logger.info(
             "Reply to session %s (%d chars): %s", session_id, len(body.text), reason or "typed in"
         )
