@@ -179,6 +179,16 @@ class TestReplyToQueuedQuestion:
         assert written(terminal) == []
 
     @pytest.mark.asyncio
+    async def test_button_uses_the_exact_choice_even_when_labels_differ_only_by_case(self, temp_dir: Path):
+        session, terminal = codex_session(temp_dir)
+        draw(terminal, ["• Queued follow-up inputs", "  Which folder?", "",
+                        "  › 1. us", "    2. US", "    3. Other", "", CODEX_ANSWERER[-1]])
+        assert await reply_to_session(session, "US", QueuedQuestion("Which folder?", ["us", "US"])) is None
+        assert written(terminal) == ["2"]
+        assert await reply_to_session(session, "US", QueuedQuestion("Which folder?", ["US", "us"]))
+        assert written(terminal) == ["2"]
+
+    @pytest.mark.asyncio
     async def test_a_stale_button_cannot_become_a_prompt_or_freeform_answer(self, temp_dir: Path):
         session, terminal = codex_session(temp_dir)
         draw(terminal, CODEX_ANSWERER)

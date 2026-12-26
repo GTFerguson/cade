@@ -212,7 +212,6 @@ async def _answer_queued_question(terminal, text: str, question: QueuedQuestion 
 
     title, options = _answerer(lines)
     typed_answer = reply_input(text, terminal.paste_watch.enabled)
-    picked = next((key for key, label in options if _same_answer(label, text)), None)
     if question is not None:
         if not title or " ".join(title.split()) != " ".join(question.title.split()):
             return "Codex's question changed or is not fully visible. Check the terminal"
@@ -221,9 +220,12 @@ async def _answer_queued_question(terminal, text: str, question: QueuedQuestion 
         labels = [label for _, label in options]
         if labels and _same_answer(labels[-1], _OTHER_ANSWER):
             labels.pop()
-        if (not picked or text not in choices or len(choices) != len(labels)
-                or not all(_same_answer(a, b) for a, b in zip(choices, labels))):
+        # Terminal wrapping changes whitespace. Case can distinguish two paths.
+        if choices.count(text) != 1 or [s.split() for s in choices] != [s.split() for s in labels]:
             return "Codex's choices changed. Wait for the question to refresh"
+        picked = options[choices.index(text)][0]
+    else:
+        picked = next((key for key, label in options if _same_answer(label, text)), None)
     if picked is not None:
         typed = picked
     elif not options:
