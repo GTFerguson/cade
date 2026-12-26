@@ -850,7 +850,10 @@ export class MobileUI implements Component {
   // A card can belong to a different project from the active socket.
   // Keep this viewer independent of that socket's file and diff events.
   private async previewFile(id: string, path: string): Promise<void> {
-    const viewer = new FileViewer({ onBack: () => this.screenManager.pop() });
+    const viewer = new FileViewer({
+      onBack: () => this.screenManager.pop(),
+      onFile: (target) => this.previewFile(id, target),
+    });
     viewer.showEmpty("loading…", path);
     this.screenManager.push(viewer);
     const file = await queueApi.file(id, path);

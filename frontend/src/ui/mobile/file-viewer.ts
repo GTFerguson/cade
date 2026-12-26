@@ -18,6 +18,7 @@ import { setupSwipeBack } from "./swipe-back";
 
 export interface FileViewerCallbacks {
   onBack: () => void;
+  onFile?: (path: string) => void;
   /** Ask for the file's git diff; delivered later via showDiff(). */
   onRequestDiff?: (path: string) => void;
 }
@@ -146,7 +147,10 @@ export class FileViewer implements MobileScreen {
       container.className = "md-view";
       container.textContent = content;
       this.bodyEl.appendChild(container);
-      void renderMarkdown(container, content).catch(() => undefined);
+      const directory = path.slice(0, path.lastIndexOf("/") + 1);
+      const open = this.callbacks.onFile;
+      const follow = open ? (target: string) => open(target.startsWith("/") ? target : directory + target) : undefined;
+      void renderMarkdown(container, content, follow).catch(() => undefined);
     } else {
       this.renderCode(content, fileType);
     }

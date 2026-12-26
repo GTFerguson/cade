@@ -117,10 +117,10 @@ export function patchLinks(
     const href = a.getAttribute("href");
     if (!href) continue;
 
-    if (/^https?:\/\//.test(href)) {
+    if (/^(?:https?:)?\/\//i.test(href)) {
       a.target = "_blank";
       a.rel = "noopener noreferrer";
-      interceptExternalClick(a, href);
+      interceptExternalClick(a, a.href);
     } else if (
       onOpenFile &&
       !href.startsWith("#") &&

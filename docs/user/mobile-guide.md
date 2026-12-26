@@ -91,7 +91,7 @@ Tap **[open]** to open the session as its conversation, or **[next]** to skip to
 
 ### Files in replies
 
-Tap a file link or an image label in an agent’s reply to open it above the queue or conversation. Tap **[back]** to return. CADE looks in that session’s project, even if another project is open in the terminal. Files outside the project and files from ended sessions are unavailable through chat.
+Tap a file link or an image label in an agent’s reply to open it above the queue or conversation. Tap **[back]** to return. CADE looks in that session’s project, even if another project is open in the terminal. Chat can only open files inside the project while CADE still lists the session in its registry. Links in a Markdown preview open relative to that file.
 
 Images and PDFs open in the viewer. HTML runs in a sandbox, so self-contained pages work best. Relative assets such as a neighbouring stylesheet won’t load. Web links open in a separate tab.
 
