@@ -158,3 +158,21 @@ def test_later_blocking_round_with_markdown_formatting(github, branch, prefix):
     later = post(branch, "changes needed**", time=2).replace("## Review round", prefix)
     Path("reviews").write_text(later)
     merge(github, branch)
+
+
+@pytest.mark.parametrize("subject, allowed", [
+    ("legacy change", False),
+    ("feat: original\n\nCo-Authored-By: Example <test@example.invalid>", False),
+    ("feat: original", True),
+])
+def test_cherry_pick_checks_incoming_message(branch, subject, allowed):
+    # The imported commit comes from another repository with its own rules.
+    source = git("commit-tree", "HEAD^{tree}", "-p", "main", "-m", subject)
+    git("switch", "-c", "feat/import", "main")
+    git("commit", "--allow-empty", "-m", "chore: diverge")
+    before = git("rev-parse", "HEAD")
+    result = run("git", "cherry-pick", source, check=False)
+    assert (result.returncode == 0) == allowed, result.stderr
+    if not allowed:
+        assert git("rev-parse", "HEAD") == before
+        git("commit", "-m", "feat: import upstream change")

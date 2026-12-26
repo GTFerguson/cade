@@ -16,3 +16,9 @@ if [ "$branch" = "refs/heads/main" ]; then
   echo "A cherry-pick, merge or am left part-way is ended with its own --abort." >&2
   exit 1
 fi
+
+# A noninteractive cherry-pick can create a commit without calling commit-msg.
+# Leave interactive imports free to edit the supplied message first.
+if [[ -n ${1:-} && ${GIT_EDITOR:-} == : ]] && git rev-parse --verify -q CHERRY_PICK_HEAD >/dev/null; then
+  exec "$(dirname "$0")/commit-msg" "$1"
+fi
