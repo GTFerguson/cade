@@ -34,7 +34,7 @@ fi
 
 # Read from the fetch itself: a clone whose refspec does not cover main
 # would leave origin/main where it was.
-git fetch --quiet origin main
+git fetch --quiet origin refs/heads/main
 main="$(git rev-parse FETCH_HEAD)"
 if ! git cat-file -e "${reviewed}^{commit}" 2>/dev/null; then
   echo "  ✗ ${reviewed} is not a commit in this checkout (fetch the branch first)" >&2
@@ -56,8 +56,8 @@ held = pr["isDraft"] or any(label["name"].lower() == "hold" for label in pr["lab
 # it is written, so a round that blocks cannot be missed for a stray capital
 # or full stop; only the exact clean form counts as clean. Rounds posted as
 # reviews count as well as comments, in the order they were posted.
-clean_form = re.compile(r"## Review round \d+ at `([0-9a-f]{7,40})`: clean round\s*")
-round_like = re.compile(r"#+\s*review round\b", re.I)
+clean_form = re.compile(r"## Review round \d+ at `([0-9a-f]{40})`: clean round\s*")
+round_like = re.compile(r"(?=[#*_\-\s]*[#*_])[#*_\-\s]*review\s+round\b", re.I)
 named = re.compile(r"\b([0-9a-fA-F]{7,40})\b")
 posts = []
 for line in sys.stdin:

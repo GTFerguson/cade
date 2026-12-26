@@ -131,3 +131,30 @@ def test_open_checks_branch_and_subject(github):
     assert not Path("opened").exists()
     run(script, "feat: first", "body")
     assert "--base main --head feat/example" in Path("opened").read_text()
+
+
+def test_same_named_tag_does_not_hide_main(branch):
+    git("tag", "main")
+    git("switch", "main")
+    result = run("git", "commit", "--allow-empty", "-m", "fix: direct", check=False)
+    assert result.returncode and "on main" in result.stderr
+
+
+def test_patch_subject_is_checked(branch):
+    patch = git("format-patch", "-1", "--stdout").replace("[PATCH] feat: first", "[PATCH] bad")
+    git("switch", "-c", "feat/patch", "main")
+    result = run("git", "am", check=False, stdin=patch + "\n")
+    assert result.returncode and "conventional" in result.stderr
+
+
+def test_abbreviated_clean_heading_is_insufficient(github, branch):
+    Path("comments").write_text(post(branch[:7]))
+    merge(github, branch)
+
+
+@pytest.mark.parametrize("prefix", ["**Review round", "_Review  round", "##  REVIEW   ROUND"])
+def test_later_blocking_round_with_markdown_formatting(github, branch, prefix):
+    Path("comments").write_text(post(branch))
+    later = post(branch, "changes needed**", time=2).replace("## Review round", prefix)
+    Path("reviews").write_text(later)
+    merge(github, branch)

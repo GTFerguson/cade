@@ -9,7 +9,8 @@ if ! [[ ${origin,,} =~ ^(git@github.com:|https://github.com/|ssh://git@github.co
   echo "Expected origin to be GTFerguson/cade." >&2
   exit 1
 fi
-branch="$(git symbolic-ref --quiet --short HEAD)"
+branch="$(git symbolic-ref --quiet HEAD)"
+branch="${branch#refs/heads/}"
 if [[ $branch == main || $(git ls-remote origin "refs/heads/$branch" | cut -f1) != "$(git rev-parse HEAD)" ]]; then
   echo "Push the topic branch at its current commit first." >&2
   exit 1

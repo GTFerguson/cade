@@ -9,8 +9,8 @@
 # runs no hook; a fast-forward is how main is brought up to date.
 set -euo pipefail
 
-branch="$(git symbolic-ref --quiet --short HEAD || true)"
-if [ "$branch" = "main" ]; then
+branch="$(git symbolic-ref --quiet HEAD || true)"
+if [ "$branch" = "refs/heads/main" ]; then
   echo "Refused: commits are not made on main." >&2
   echo "Start a branch for the change:  git switch -c <type>/<short-topic>" >&2
   echo "A cherry-pick, merge or am left part-way is ended with its own --abort." >&2
