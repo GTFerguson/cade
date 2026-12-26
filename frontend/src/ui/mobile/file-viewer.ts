@@ -1,10 +1,11 @@
 /**
  * Full-pane file viewer for mobile.
  *
- * Shows file content with syntax highlighting (code) or rendered
- * markdown. Includes bracket header and vim statusline.
+ * Shares HTML and binary previews with the desktop viewer.
  */
 
+import { renderHtmlDocument } from "../../markdown/html-view";
+import { renderMarkdown } from "./message-markdown";
 import hljs from "highlight.js";
 import {
   formatBytes,
@@ -17,13 +18,14 @@ import { setupSwipeBack } from "./swipe-back";
 
 export interface FileViewerCallbacks {
   onBack: () => void;
+  onFile?: (path: string) => void;
   /** Ask for the file's git diff; delivered later via showDiff(). */
   onRequestDiff?: (path: string) => void;
 }
 
 export class FileViewer implements MobileScreen {
   readonly element: HTMLElement;
-  private binaryViewer: { dispose(): void } | null = null;
+  private preview: { dispose(): void } | null = null;
   private headerEl: HTMLElement;
   private bodyEl: HTMLElement;
   private statusMode: HTMLElement;
@@ -46,6 +48,11 @@ export class FileViewer implements MobileScreen {
     headerRow.className = "mobile-screen-header viewer-header";
     headerRow.style.fontSize = "12px";
     headerRow.style.letterSpacing = "1px";
+    const back = document.createElement("button");
+    back.className = "viewer-back";
+    back.textContent = "[back]";
+    back.addEventListener("click", () => this.callbacks.onBack());
+    headerRow.appendChild(back);
     this.headerEl = document.createElement("span");
     this.headerEl.className = "viewer-title";
     headerRow.appendChild(this.headerEl);
@@ -118,13 +125,11 @@ export class FileViewer implements MobileScreen {
       this.diffToggle.classList.remove("active");
     }
 
-    this.binaryViewer?.dispose();
-    this.binaryViewer = null;
-    this.bodyEl.innerHTML = "";
+    this.clearBody();
 
     if (isBinaryPayload(meta)) {
       this.statusLines.textContent = formatBytes(meta.size ?? 0);
-      this.binaryViewer = renderBinaryContent(
+      this.preview = renderBinaryContent(
         this.bodyEl,
         { fileType, content, ...meta },
         filename,
@@ -135,8 +140,17 @@ export class FileViewer implements MobileScreen {
     const lineCount = content.split("\n").length;
     this.statusLines.textContent = `${lineCount} ln`;
 
-    if (fileType === "markdown") {
-      this.renderMarkdown(content);
+    if (fileType === "html") {
+      this.preview = renderHtmlDocument(this.bodyEl, content, filename);
+    } else if (fileType === "markdown") {
+      const container = document.createElement("div");
+      container.className = "md-view";
+      container.textContent = content;
+      this.bodyEl.appendChild(container);
+      const directory = path.slice(0, path.lastIndexOf("/") + 1);
+      const open = this.callbacks.onFile;
+      const follow = open ? (target: string) => open(target.startsWith("/") ? target : directory + target) : undefined;
+      void renderMarkdown(container, content, follow).catch(() => undefined);
     } else {
       this.renderCode(content, fileType);
     }
@@ -149,18 +163,20 @@ export class FileViewer implements MobileScreen {
 
   /** Flip between the file's content and its diff against HEAD. */
   toggleDiff(): void {
-    if (!this.currentPath) return;
+    if (!this.currentPath || !this.callbacks.onRequestDiff) return;
+    if (!this.current || isBinaryPayload(this.current.meta)) return;
     if (this.showingDiff) {
       const c = this.current;
-      if (c) this.showFile(this.currentPath, c.content, c.fileType, c.meta);
+      this.showFile(this.currentPath, c.content, c.fileType, c.meta);
       return;
     }
+    this.clearBody();
     this.showingDiff = true;
     this.statusMode.textContent = "DIFF";
     this.diffToggle?.classList.add("active");
     this.bodyEl.innerHTML =
       '<div class="viewer-notice">loading diff…</div>';
-    this.callbacks.onRequestDiff?.(this.currentPath);
+    this.callbacks.onRequestDiff(this.currentPath);
   }
 
   /**
@@ -195,8 +211,9 @@ export class FileViewer implements MobileScreen {
   /**
    * Show empty state when no file is available.
    */
-  showEmpty(): void {
-    this.headerEl.textContent = "[ viewer ]";
+  showEmpty(notice = "no file selected", path?: string): void {
+    this.clearBody();
+    this.headerEl.textContent = path?.split("/").pop() ?? "[ viewer ]";
     this.statusFile.textContent = "";
     this.statusLang.textContent = "";
     this.statusLines.textContent = "";
@@ -204,8 +221,16 @@ export class FileViewer implements MobileScreen {
     this.current = null;
     this.showingDiff = false;
     if (this.diffToggle) this.diffToggle.style.display = "none";
-    this.bodyEl.innerHTML =
-      '<div style="text-align:center;color:var(--text-muted);padding:40px;">no file selected</div>';
+    const message = document.createElement("div");
+    message.className = "viewer-notice";
+    message.textContent = notice;
+    this.bodyEl.appendChild(message);
+  }
+
+  private clearBody(): void {
+    this.preview?.dispose();
+    this.preview = null;
+    this.bodyEl.replaceChildren();
   }
 
   onShow(): void {
@@ -238,6 +263,7 @@ export class FileViewer implements MobileScreen {
 
   dispose(): void {
     this.onHide();
+    this.clearBody();
   }
 
   // ─── Rendering ────────────────────────────────────────
@@ -282,66 +308,6 @@ export class FileViewer implements MobileScreen {
     container.appendChild(nums);
     container.appendChild(body);
     this.bodyEl.appendChild(container);
-  }
-
-  private renderMarkdown(text: string): void {
-    const container = document.createElement("div");
-    container.className = "md-view";
-    container.innerHTML = this.markdownToHtml(text);
-    this.bodyEl.appendChild(container);
-  }
-
-  private markdownToHtml(text: string): string {
-    let html = this.escapeHtml(text);
-
-    // Fenced code blocks
-    html = html.replace(
-      /```(\w+)?\n([\s\S]*?)```/g,
-      (_, lang: string | undefined, code: string) => {
-        const language = lang ?? "plaintext";
-        let highlighted: string;
-        try {
-          highlighted = hljs.highlight(code.trim(), { language }).value;
-        } catch {
-          highlighted = this.escapeHtml(code.trim());
-        }
-        return `<pre><code class="hljs language-${language}">${highlighted}</code></pre>`;
-      }
-    );
-
-    html = html.replace(/`([^`]+)`/g, '<code class="inline-code">$1</code>');
-
-    html = html.replace(/^### (.+)$/gm, "<h3>$1</h3>");
-    html = html.replace(/^## (.+)$/gm, "<h2>$1</h2>");
-    html = html.replace(/^# (.+)$/gm, "<h1>$1</h1>");
-
-    html = html.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
-    html = html.replace(/__(.+?)__/g, "<strong>$1</strong>");
-    html = html.replace(/\*(.+?)\*/g, "<em>$1</em>");
-    html = html.replace(/_(.+?)_/g, "<em>$1</em>");
-
-    html = html.replace(
-      /\[([^\]]+)\]\(([^)]+)\)/g,
-      '<a href="$2" class="md-link">$1</a>'
-    );
-
-    html = html.replace(
-      /\[\[([^\]]+)\]\]/g,
-      '<a href="#" class="wiki-link" data-path="$1">$1</a>'
-    );
-
-    html = html.replace(/^[-*] (.+)$/gm, "<li>$1</li>");
-    html = html.replace(/(<li>.*<\/li>\n?)+/g, "<ul>$&</ul>");
-
-    html = html.replace(/^\d+\. (.+)$/gm, "<li>$1</li>");
-
-    html = html.replace(/^&gt; (.+)$/gm, "<blockquote>$1</blockquote>");
-
-    html = html.replace(/\n\n/g, '</p><p class="md-paragraph">');
-    html = `<p class="md-paragraph">${html}</p>`;
-    html = html.replace(/<p class="md-paragraph"><\/p>/g, "");
-
-    return html;
   }
 
   private escapeHtml(text: string): string {

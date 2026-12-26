@@ -10,10 +10,10 @@ import { isDesktop, openExternal } from "../platform/tauri-bridge";
 
 const URL_PATTERN = /https?:\/\/[^\s<>"'()\[\]{}]+/;
 // Three alternatives in priority order:
-//   1. bare relative: word-char prefix + slash (e.g. docs/plans/file.md, src/index.ts)
+//   1. bare relative, including hidden directories such as .cade/canvas
 //   2. explicit relative: ./path or ../path
 //   3. absolute: /path
-const FILE_PATH_PATTERN = /(?:[a-zA-Z][\w.\-]*\/[\w.\-/]+|\.{1,2}\/[\w.\-/]+|\/[\w.\-/]+)\.[a-zA-Z]{1,10}(?::\d+(?::\d+)?)?/;
+const FILE_PATH_PATTERN = /(?:\.?[\w-][\w.\-]*\/[\w.\-/]+|\.{1,2}\/[\w.\-/]+|\/[\w.\-/]+)\.[a-zA-Z0-9]+(?![\w/-])(?::\d+(?::\d+)?)?/;
 const COMBINED_RE = new RegExp(
   `(${URL_PATTERN.source}|${FILE_PATH_PATTERN.source})`,
   "g",
@@ -117,10 +117,10 @@ export function patchLinks(
     const href = a.getAttribute("href");
     if (!href) continue;
 
-    if (/^https?:\/\//.test(href)) {
+    if (/^(?:https?:)?\/\//i.test(href)) {
       a.target = "_blank";
       a.rel = "noopener noreferrer";
-      interceptExternalClick(a, href);
+      interceptExternalClick(a, a.href);
     } else if (
       onOpenFile &&
       !href.startsWith("#") &&

@@ -1,7 +1,7 @@
 ---
 title: Mobile upgrades: keep cleaning up and optimising the phone experience
 created: 2026-11-27
-updated: 2026-12-16
+updated: 2026-12-26
 status: in-flight
 ---
 
@@ -45,6 +45,8 @@ All committed and pushed to `main`; installed through the socket and keyboard fi
 - Untracked files from other sessions; never stage: `AGENTS.md`, `docs/plans/padarax-gm-crossrefs.md`.
 
 ## Next actions
+
+Mobile file previews (26 December 2026) need `make install-desktop` with sudo before testing on the phone. PNG and HTML links and returning to the card were checked in the 390 × 844 demo. See [[../../user/mobile-guide#Files in replies]].
 
 1. **Gary tries the phone.** First: after a Codex session finishes a turn, `~/.cade/hook.log` should show `agent-turn-complete`; if none comes while Codex sessions are finishing, the running Codex daemon kept its old config and Codex needs restarting (ask Gary first; it ends his Codex sessions). Earlier, after the install of the 11 Dec fix: Codex sessions in a shared project should show their conversations and finished turns, and names should follow the agent with no "Action Required"; `Attention hook … matched no session` in `~/.cade/logs/cade.log` and 404s in `~/.cade/hook.log` say when a Codex hook still could not be placed. A tab still showing an old Claude Code title as its name was frozen before the fix: clear its name (rename to nothing). Then: whether the queue is current when he picks the phone up ("updating" should clear within a second or two), and replies land where typed; `Answer to session` / `Reply to session` in `~/.cade/logs/cade.log` show what arrived. Then: answers on permission cards for sessions the phone has no tab on (needs the install; on a refusal, `Answer to session` in `~/.cade/logs/cade.log` says why). Also landing, reply confirmation, every-socket listening and the terminal keyboard guard are installed. Ask whether he misses raw typing into the terminal (vim, a plain shell); if so, add an explicit toggle rather than restoring tap-to-type. On his next reply, read `Reply to session` in `~/.cade/logs/cade.log` to see whether it was typed in. Watch for: opening straight onto the queue, history on question and finished cards, replying from a finished card, the bars at the top. Act on what he reports first. `[confirm]`
 2. **The terminal view is still crowded** (Gary, 1 Dec: "crowded and obtuse"): the session strip carries name, agent, dots, queue count and PR mark; the key strip has a dozen keys; the lime `send` button is loud. Declutter it in the same spirit as the queue, check in the demo, show him. `[safe]`

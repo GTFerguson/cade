@@ -701,6 +701,7 @@ describe("the queue as the phone's home", () => {
 
 describe("the conversation on the card in hand", () => {
   function withHistory(sessions: QueueCardSession[], connected = true) {
+    const onFile = vi.fn();
     const requestMessages = vi.fn(() => connected);
     const screen = new QuickDrawScreen({
       getSessions: () => sessions,
@@ -709,11 +710,12 @@ describe("the conversation on the card in hand", () => {
       onBack: vi.fn(),
       requestRefresh: vi.fn(),
       requestMessages,
+      onFile,
     });
     screen.render();
     const texts = () =>
       [...screen.element.querySelectorAll<HTMLElement>(".quick-draw-msg")].map((m) => [m.dataset["role"], m.textContent]);
-    return { screen, requestMessages, texts };
+    return { screen, requestMessages, texts, onFile };
   }
   const finished: QueueCardSession = { id: "f", name: "padarax", attention: "idle", attentionAt: 3, message: "Pushed." };
   const asking: QueueCardSession = {
@@ -736,6 +738,29 @@ describe("the conversation on the card in hand", () => {
     expect(screen.element.querySelector('.quick-draw-msg[data-role="assistant"] code')!.textContent).toBe("on merge");
     expect(screen.element.querySelector('.quick-draw-msg[data-role="user"]')!.innerHTML).toBe("use **bold**");
     expect(screen.element.querySelector('.quick-draw-msg[data-role="tool"]')!.innerHTML).toBe("Bash: ls *.md");
+  });
+
+  it("opens local links and image references on the card's session", async () => {
+    const { screen, onFile } = withHistory([{ ...finished,
+      message: "[page](docs/a%20b.html#top) ![plot](/project/chart.png) [site](https://example.org/x.html)",
+    }]);
+    await vi.waitFor(() => expect(screen.element.querySelector(".quick-draw-md.rendered")).toBeTruthy());
+    const message = screen.element.querySelector(".quick-draw-md")!;
+    expect(message.querySelector("img")).toBeNull();
+    message.querySelectorAll<HTMLAnchorElement>("a:not([target])").forEach((button) => button.click());
+    expect(onFile.mock.calls).toEqual([["f", "docs/a b.html"], ["f", "/project/chart.png"]]);
+    expect(message.querySelector("a[target=_blank]")?.getAttribute("href")).toBe("https://example.org/x.html");
+  });
+
+  it("links paths in history without treating code examples or identifiers as files", async () => {
+    const { screen, onFile } = withHistory([asking]);
+    screen.setMessages({
+      sessionId: "q", start: 0, total: 1,
+      messages: [{ role: "assistant", text: "See docs/a.md:42 and `shot.png` in `Room.enter`.\n\n    docs/example.html" }],
+    });
+    await vi.waitFor(() => expect(screen.element.querySelector(".quick-draw-msg.rendered")).toBeTruthy());
+    screen.element.querySelectorAll<HTMLElement>("a, .chat-file-link").forEach((link) => link.click());
+    expect(onFile.mock.calls).toEqual([["q", "docs/a.md"], ["q", "shot.png"]]);
   });
 
   it("renders a finished turn's closing reply as markdown", async () => {

@@ -137,3 +137,13 @@ def test_read_file_payload_reports_relative_path(tmp_path: Path) -> None:
 )
 def test_get_file_type_knows_binary_kinds(name: str, expected: str) -> None:
     assert get_file_type(name) == expected
+
+
+def test_image_symlink_keeps_the_requested_extension(tmp_path: Path) -> None:
+    asset = tmp_path / "asset"
+    asset.write_bytes(PNG_HEADER)
+    (tmp_path / "plot.png").symlink_to(asset)
+    payload = read_file_payload(tmp_path, "plot.png")
+    assert payload["fileType"] == "image"
+    assert payload["mime"] == "image/png"
+    assert base64.b64decode(payload["content"]) == PNG_HEADER

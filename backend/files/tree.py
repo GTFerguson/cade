@@ -366,12 +366,12 @@ def _resolve_within_root(root: Path, relative_path: str) -> Path:
 
     try:
         resolved = file_path.resolve()
-        if not str(resolved).startswith(str(root.resolve())):
+        if not resolved.is_relative_to(root.resolve()):
             raise FileError.not_found(relative_path)
     except Exception:
         raise FileError.not_found(relative_path)
 
-    return file_path
+    return resolved
 
 
 def _read_text_lenient(file_path: Path, label: str) -> str:
@@ -413,7 +413,8 @@ def build_file_payload(file_path: Path, path_label: str) -> dict:
     as latin-1 and pushed through the syntax highlighter, which locked up
     the viewer.
     """
-    kind = _binary_kind(file_path)
+    # A project link may give an extensionless asset its display format.
+    kind = _BINARY_TYPES.get(Path(path_label).suffix.lower()) or _binary_kind(file_path)
     if kind is None:
         content = _read_text_lenient(file_path, path_label)
         return {
