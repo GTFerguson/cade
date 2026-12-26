@@ -42,3 +42,11 @@ it("recognises root filenames with line references without enabling URI schemes"
   expect(open.mock.calls).toEqual([["README.md"], ["report.html"]]);
   expect(root.querySelector('[href^="javascript:"]')).toBeNull();
 });
+
+it("keeps numeric extensions and source references intact", async () => {
+  const root = document.createElement("div");
+  const open = vi.fn();
+  await renderMarkdown(root, "build/test1.mp4 [source](main.py:22) [config](package.json:3) `index.ts:2:3`", open);
+  root.querySelectorAll<HTMLElement>("a, .chat-file-link").forEach((link) => link.click());
+  expect(open.mock.calls).toEqual([["build/test1.mp4"], ["main.py"], ["package.json"], ["index.ts"]]);
+});

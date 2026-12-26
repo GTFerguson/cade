@@ -4,6 +4,7 @@ import { MarkdownRenderer } from "@core/chat/markdown-renderer";
 
 let markdown: MarkdownRenderer | null = null;
 const lineSuffix = /:\d+(?::\d+)?$/;
+const rootReference = /^[\w.-]+\.[a-z0-9]+:\d+(?::\d+)?$/i;
 const documentName = /^[^\s/:]+\.(?:html?|png|jpe?g|gif|webp|bmp|ico|avif|pdf|md)$/i;
 
 // DOMPurify drops file: URLs. Convert local ones before validation on a
@@ -14,8 +15,7 @@ cleaner.addHook("uponSanitizeAttribute", (node, attr) => {
       !(node.nodeName === "IMG" && attr.attrName === "src")) return;
   // A filename followed by a line number looks like a URI scheme to
   // the sanitizer. Only strip the suffix for recognised filenames.
-  const name = attr.attrValue.replace(lineSuffix, "");
-  if (documentName.test(name)) attr.attrValue = name;
+  if (rootReference.test(attr.attrValue)) attr.attrValue = attr.attrValue.replace(lineSuffix, "");
   if (!/^file:\/\//i.test(attr.attrValue)) return;
   try {
     const url = new URL(attr.attrValue);
@@ -49,11 +49,12 @@ function linkFiles(root: HTMLElement, open?: (path: string) => void): void {
   }
   for (const code of root.querySelectorAll("code")) {
     if (code.closest("pre, a")) continue;
-    const path = code.textContent?.trim().replace(lineSuffix, "");
+    const literal = code.textContent?.trim() ?? "";
+    const path = literal.replace(lineSuffix, "");
     // A dotted identifier like Room.enter is common in inline code.
     if (!path || /\s|^\w+:/.test(path)) continue;
-    if (/\/.*\.\w+$/.test(path) || documentName.test(path)) {
-      code.replaceChildren(fileLink(encodeURIComponent(path), code.textContent ?? path));
+    if (/\/.*\.\w+$/.test(path) || documentName.test(path) || rootReference.test(literal)) {
+      code.replaceChildren(fileLink(encodeURIComponent(path), literal));
     }
   }
   patchLinks(root, (href) => {
