@@ -50,3 +50,19 @@ it("keeps numeric extensions and source references intact", async () => {
   root.querySelectorAll<HTMLElement>("a, .chat-file-link").forEach((link) => link.click());
   expect(open.mock.calls).toEqual([["build/test1.mp4"], ["main.py"], ["package.json"], ["index.ts"]]);
 });
+
+it("keeps styles from shared Markdown out of the surrounding interface", async () => {
+  const heading = document.createElement("h1");
+  const root = document.createElement("div");
+  document.body.append(heading, root);
+  try {
+    const color = getComputedStyle(heading).color;
+    await renderMarkdown(root, '# File\n\n<style>h1 {color: teal}</style>\n\n<span style="position:fixed">X</span>');
+    expect(getComputedStyle(heading).color).toBe(color);
+    expect(root.querySelector("style, [style]")).toBeNull();
+    expect(root.textContent).toContain("X");
+  } finally {
+    heading.remove();
+    root.remove();
+  }
+});
