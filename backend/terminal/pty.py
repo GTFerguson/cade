@@ -363,6 +363,9 @@ def _is_running(pid: int) -> bool:
     try:
         with open(f"/proc/{pid}/stat", "rb") as f:
             stat = f.read().decode("ascii", "replace")
+    except ProcessLookupError:
+        # The task was reaped between opening and reading its stat file.
+        return False
     except FileNotFoundError:
         if os.path.isdir("/proc/self"):
             return False

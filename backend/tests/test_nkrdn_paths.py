@@ -102,10 +102,11 @@ async def test_rebuild_stops_children(tmp_path, monkeypatch, stop):
             await asyncio.wait_for(task, 3)
         unpacked = Path((tmp_path / "unpacked").read_text().strip())
         for _ in range(150):
-            if not any(map(_is_running, workers)) and not unpacked.exists():
+            workers = [pid for pid in workers if _is_running(pid)]
+            if not workers and not unpacked.exists():
                 break
             await asyncio.sleep(0.02)
-        assert not any(map(_is_running, workers))
+        assert not workers
         assert not unpacked.exists()
         assert (tmp_path / "terminated").exists()
         assert service._active_build is None

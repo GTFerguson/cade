@@ -174,10 +174,23 @@ async def test_terminal_reaps_detached_work(scopes_available, tmp_path, adopt, e
             await owner.close()
         for _ in range(100):
             if not pty_module._is_running(worker):
+                worker = None
                 break
             await asyncio.sleep(0.02)
-        assert not pty_module._is_running(worker)
+        else:
+            pytest.fail(f"detached worker {worker} survived {ending}")
     finally:
         if worker and pty_module._is_running(worker):
             os.kill(worker, signal.SIGKILL)
         await manager.close()
+
+
+@pytest.mark.skipif(not Path("/proc/self/stat").exists(), reason="Linux procfs")
+def test_reaped_between_open_and_read_is_dead(monkeypatch):
+    # An open procfs descriptor can raise ESRCH once the task is reaped.
+    with subprocess.Popen(["sleep", "5"]) as child:
+        with open(f"/proc/{child.pid}/stat", "rb") as stat:
+            child.terminate()
+            child.wait()
+            monkeypatch.setattr(pty_module, "open", lambda *_: stat, raising=False)
+            assert not pty_module._is_running(child.pid)
