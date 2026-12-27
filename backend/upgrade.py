@@ -199,6 +199,7 @@ class TerminalHandoff:
     scrollback: list[tuple[int, str]]
     size: dict[str, int] | None
     exited: bool
+    scope: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -209,6 +210,7 @@ class TerminalHandoff:
             "scrollback": [[seq, chunk] for seq, chunk in self.scrollback],
             "size": self.size,
             "exited": self.exited,
+            "scope": self.scope,
         }
 
     @classmethod
@@ -221,6 +223,7 @@ class TerminalHandoff:
             scrollback=[(int(seq), chunk) for seq, chunk in d.get("scrollback", [])],
             size=d.get("size"),
             exited=bool(d.get("exited", False)),
+            scope=d.get("scope"),
         )
 
 
@@ -401,6 +404,7 @@ async def export_sessions(registry: SessionRegistry) -> list[SessionHandoff]:
                 scrollback=list(terminal.scrollback),
                 size={"cols": terminal.size.cols, "rows": terminal.size.rows} if terminal.size else None,
                 exited=terminal.exited,
+                scope=terminal.pty.scope,
             ))
         if handoff.terminals:
             out.append(handoff)
@@ -451,7 +455,7 @@ def import_sessions(manifest: Manifest, registry: SessionRegistry) -> int:
                 )
                 continue
             os.set_inheritable(term.master_fd, False)
-            pty = PTYManager.adopt(term.master_fd, term.pid)
+            pty = PTYManager.adopt(term.master_fd, term.pid, term.scope)
             state = session.add_terminal(term.session_key, pty)
             state.scrollback = deque(term.scrollback)
             state.scrollback_size = sum(len(chunk) for _, chunk in term.scrollback)

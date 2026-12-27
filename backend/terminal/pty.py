@@ -5,9 +5,11 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 import shutil
 import subprocess
 import sys
+import uuid
 from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import TYPE_CHECKING, AsyncIterator, Mapping
@@ -88,6 +90,12 @@ def shell_environment(base: Mapping[str, str]) -> dict[str, str]:
 
 class BasePTY(ABC):
     """Abstract base class for PTY implementations."""
+
+    scope: str | None = None
+
+    async def _release_scope(self) -> None:
+        await _stop_scope(self.scope)
+        self.scope = None
 
     @abstractmethod
     async def spawn(
@@ -176,6 +184,7 @@ def session_scope_prefix() -> list[str]:
             # Drop the unit as soon as its last process exits, even on failure.
             "--collect",
             "--description=CADE terminal session",
+            "-p", "TimeoutStopSec=5",
             "--",
         ]
         try:
@@ -196,6 +205,22 @@ def session_scope_prefix() -> list[str]:
 
     _session_scope_prefix_cache = prefix
     return prefix
+
+
+async def _stop_scope(unit: str | None) -> None:
+    if not unit or not re.fullmatch(r"cade-terminal-[0-9a-f]{32}\.scope", unit):
+        return
+    # The leader may already have exited. Its descendants can have new
+    # sessions and process groups, but still belong to this terminal's unit.
+    try:
+        result = await asyncio.to_thread(
+            subprocess.run, ["systemctl", "--user", "--no-block", "stop", unit],
+            capture_output=True, timeout=5,
+        )
+        if result.returncode and b"not loaded" not in result.stderr:
+            logger.warning("Could not stop %s: %s", unit, result.stderr)
+    except (OSError, subprocess.SubprocessError) as exc:
+        logger.warning("Could not stop %s: %s", unit, exc)
 
 
 class UnixPTY(BasePTY):
@@ -231,7 +256,10 @@ class UnixPTY(BasePTY):
             # starts, so a mistyped command would otherwise spawn fine and
             # die inside the scope, hiding the error pexpect raises for it.
             if argv and shutil.which(argv[0], path=spawn_env.get("PATH")):
-                argv = [*session_scope_prefix(), *argv]
+                prefix = session_scope_prefix()
+                if prefix:
+                    self.scope = f"cade-terminal-{uuid.uuid4().hex}.scope"
+                    argv = [*prefix[:-1], f"--unit={self.scope}", "--", *argv]
             self._process = pexpect.spawn(
                 argv[0],
                 args=argv[1:],
@@ -263,6 +291,9 @@ class UnixPTY(BasePTY):
                 continue
             except Exception as e:
                 raise PTYError.read_failed(str(e)) from e
+
+        if not self._stopping and not self.is_alive():
+            await self._release_scope()
 
     def stop_reading(self) -> None:
         self._stopping = True
@@ -312,6 +343,7 @@ class UnixPTY(BasePTY):
             except Exception:
                 pass
             self._process = None
+        await self._release_scope()
 
     def is_alive(self) -> bool:
         return self._process is not None and self._process.isalive()
@@ -331,6 +363,9 @@ def _is_running(pid: int) -> bool:
     try:
         with open(f"/proc/{pid}/stat", "rb") as f:
             stat = f.read().decode("ascii", "replace")
+    except ProcessLookupError:
+        # The task was reaped between opening and reading its stat file.
+        return False
     except FileNotFoundError:
         if os.path.isdir("/proc/self"):
             return False
@@ -389,17 +424,33 @@ class InheritedPTY(BasePTY):
             try:
                 data = await loop.run_in_executor(None, self._read_chunk)
             except EOFError:
+                # A shell can redirect all descriptors before it exits.
+                # Keep ownership until exit, close or an upgrade pause.
+                if self.is_alive():
+                    await asyncio.sleep(self._READ_POLL_SECONDS)
+                    continue
                 break
             except Exception as e:
                 raise PTYError.read_failed(str(e)) from e
             if data:
                 yield data
-            elif not self.is_alive():
-                # Drain what the dead child left behind, then stop.
-                tail = self._drain()
-                if tail:
-                    yield tail
+            if not self._stopping and not self.is_alive():
                 break
+
+        if not self._stopping and self._fd is not None:
+            await self._release_scope()
+            # Preserve buffered output without letting a surviving writer
+            # keep this reader alive or block the event loop during shutdown.
+            for _ in range(16):
+                if self._stopping or self._fd is None:
+                    break
+                try:
+                    tail = await loop.run_in_executor(None, self._read_chunk)
+                except EOFError:
+                    break
+                if not tail:
+                    break
+                yield tail
 
     def _read_chunk(self) -> str:
         """Blocking read with a short poll, called in executor."""
@@ -422,17 +473,6 @@ class InheritedPTY(BasePTY):
         if not raw:
             raise EOFError
         return self._decoder.decode(raw)
-
-    def _drain(self) -> str:
-        parts: list[str] = []
-        try:
-            while True:
-                parts.append(self._read_chunk() or "")
-                if not parts[-1]:
-                    break
-        except EOFError:
-            pass
-        return "".join(parts)
 
     def stop_reading(self) -> None:
         self._stopping = True
@@ -483,6 +523,7 @@ class InheritedPTY(BasePTY):
                 os.close(fd)
             except OSError:
                 pass
+        await self._release_scope()
         if not self.is_alive():
             return
         for sig in (signal.SIGHUP, signal.SIGTERM, signal.SIGKILL):
@@ -867,9 +908,14 @@ class PTYManager:
         except OSError:
             return None
 
+    @property
+    def scope(self) -> str | None:
+        return self._pty.scope if self._pty is not None else None
+
     @classmethod
-    def adopt(cls, master_fd: int, pid: int) -> PTYManager:
+    def adopt(cls, master_fd: int, pid: int, scope: str | None = None) -> PTYManager:
         """Wrap a PTY inherited from the previous program image."""
         manager = cls()
         manager._pty = InheritedPTY(master_fd, pid)
+        manager._pty.scope = scope
         return manager

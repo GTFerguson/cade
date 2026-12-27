@@ -1,7 +1,7 @@
 ---
 title: Reopening Sessions After the Backend Stops
 created: 2026-12-17
-updated: 2026-12-17
+updated: 2026-12-27
 status: active
 tags: [technical, backend, sessions, tabs, agents, persistence]
 ---
@@ -13,6 +13,29 @@ How a tab gets its agent and its conversation back after the backend has stopped
 ## Purpose
 
 Closing the desktop window stops the backend (`desktop/src-tauri/src/main.rs`), and every shell and agent dies with it. The browser keeps the tabs (`TabManager`, `localStorage`), so the start screen's `RESUME SESSION` could always reopen them, but each came back as a new shell in the old project: the agent was not started unless tabs start one by default, and when it was, it began a new conversation. The work itself was still on disk, in the agent's own record of the conversation, with nothing pointing the tab at it.
+
+## Terminal shutdown and background work
+
+On Linux with a working systemd user manager, each new terminal has a
+unique `cade-terminal-<uuid>.scope`. Closing the terminal or observing the
+shell exit requests a stop for that scope. This reaches detached workers
+even when they start new process groups. Run deliberately persistent work
+in its own service. A reconnect leaves the terminal running. An in-place
+upgrade transfers its scope name with the PTY descriptor. Older manifests
+without a scope and systems without user scopes retain leader-only cleanup.
+
+Project indexing has a separate lifetime. When the last connection releases
+a project, CADE cancels pending rebuilds and signals the running worker.
+On POSIX the worker terminates the rebuild process group on cancellation
+or timeout. Each rebuild uses a private temporary directory so CADE can
+remove unpacked files even if cancellation interrupts launcher startup.
+A five-minute systemd scope deadline also covers launcher
+children left behind if the backend disappears. User-configured CLI hooks
+run independently and need their own limits.
+
+The regression tests in `backend/tests/test_session_scope.py`,
+`test_upgrade_handoff.py` and `test_nkrdn_paths.py` exercise these paths.
+An abrupt backend kill can still bypass terminal cleanup.
 
 ## How it works
 

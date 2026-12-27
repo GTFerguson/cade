@@ -136,3 +136,61 @@ class TestLogNoise:
             root.setLevel(saved_level)
             logging.getLogger("watchfiles").setLevel(logging.NOTSET)
             logging.getLogger("uvicorn").setLevel(logging.NOTSET)
+
+
+@pytest.mark.parametrize("adopt", [False, True])
+@pytest.mark.parametrize("ending", ["close", "exit", "early_eof", "writer"])
+async def test_terminal_reaps_detached_work(scopes_available, tmp_path, adopt, ending):
+    import os
+    import signal
+
+    marker = tmp_path / "worker"
+    script = tmp_path / "launch"
+    work = "yes ping" if ending == "writer" else "sleep 30 >/dev/null 2>&1"
+    script.write_text(
+        f"setsid sh -c 'echo $$ > worker; exec {work}' </dev/null &\n"
+        "read line\n"
+        + ("exec </dev/null >/dev/null 2>&1\nsleep 0.3\n" if ending == "early_eof" else "")
+    )
+    manager = pty_module.PTYManager()
+    await manager.spawn("sh launch", tmp_path, TerminalSize(80, 24))
+    worker = None
+    try:
+        for _ in range(100):
+            if marker.exists() and marker.read_text().strip():
+                break
+            await asyncio.sleep(0.02)
+        worker = int(marker.read_text())
+        assert pty_module._is_running(worker)
+        owner = manager
+        if adopt:
+            owner = pty_module.PTYManager.adopt(*manager.handoff_descriptor(), scope=manager.scope)
+        if ending != "close":
+            await owner.write("done\n")
+            async with asyncio.timeout(5):
+                async for _ in owner.read():
+                    pass
+        else:
+            await owner.close()
+        for _ in range(100):
+            if not pty_module._is_running(worker):
+                worker = None
+                break
+            await asyncio.sleep(0.02)
+        else:
+            pytest.fail(f"detached worker {worker} survived {ending}")
+    finally:
+        if worker and pty_module._is_running(worker):
+            os.kill(worker, signal.SIGKILL)
+        await manager.close()
+
+
+@pytest.mark.skipif(not Path("/proc/self/stat").exists(), reason="Linux procfs")
+def test_reaped_between_open_and_read_is_dead(monkeypatch):
+    # An open procfs descriptor can raise ESRCH once the task is reaped.
+    with subprocess.Popen(["sleep", "5"]) as child:
+        with open(f"/proc/{child.pid}/stat", "rb") as stat:
+            child.terminate()
+            child.wait()
+            monkeypatch.setattr(pty_module, "open", lambda *_: stat, raising=False)
+            assert not pty_module._is_running(child.pid)
