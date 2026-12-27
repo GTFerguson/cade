@@ -139,15 +139,16 @@ class TestLogNoise:
 
 
 @pytest.mark.parametrize("adopt", [False, True])
-@pytest.mark.parametrize("ending", ["close", "exit", "early_eof"])
+@pytest.mark.parametrize("ending", ["close", "exit", "early_eof", "writer"])
 async def test_terminal_reaps_detached_work(scopes_available, tmp_path, adopt, ending):
     import os
     import signal
 
     marker = tmp_path / "worker"
     script = tmp_path / "launch"
+    work = "yes ping" if ending == "writer" else "sleep 30 >/dev/null 2>&1"
     script.write_text(
-        "setsid sh -c 'echo $$ > worker; exec sleep 30' </dev/null >/dev/null 2>&1 &\n"
+        f"setsid sh -c 'echo $$ > worker; exec {work}' </dev/null &\n"
         "read line\n"
         + ("exec </dev/null >/dev/null 2>&1\nsleep 0.3\n" if ending == "early_eof" else "")
     )

@@ -431,14 +431,23 @@ class InheritedPTY(BasePTY):
                 raise PTYError.read_failed(str(e)) from e
             if data:
                 yield data
-            elif not self.is_alive():
-                # Drain what the dead child left behind, then stop.
-                tail = self._drain()
-                if tail:
-                    yield tail
+            if not self._stopping and not self.is_alive():
                 break
-        if not self._stopping and not self.is_alive():
+
+        if not self._stopping and self._fd is not None:
             await self._release_scope()
+            # Preserve buffered output without letting a surviving writer
+            # keep this reader alive or block the event loop during shutdown.
+            for _ in range(16):
+                if self._stopping or self._fd is None:
+                    break
+                try:
+                    tail = await loop.run_in_executor(None, self._read_chunk)
+                except EOFError:
+                    break
+                if not tail:
+                    break
+                yield tail
 
     def _read_chunk(self) -> str:
         """Blocking read with a short poll, called in executor."""
@@ -461,17 +470,6 @@ class InheritedPTY(BasePTY):
         if not raw:
             raise EOFError
         return self._decoder.decode(raw)
-
-    def _drain(self) -> str:
-        parts: list[str] = []
-        try:
-            while True:
-                parts.append(self._read_chunk() or "")
-                if not parts[-1]:
-                    break
-        except EOFError:
-            pass
-        return "".join(parts)
 
     def stop_reading(self) -> None:
         self._stopping = True
