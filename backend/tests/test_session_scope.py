@@ -139,8 +139,8 @@ class TestLogNoise:
 
 
 @pytest.mark.parametrize("adopt", [False, True])
-@pytest.mark.parametrize("natural_exit", [False, True])
-async def test_terminal_reaps_detached_work(scopes_available, tmp_path, adopt, natural_exit):
+@pytest.mark.parametrize("ending", ["close", "exit", "early_eof"])
+async def test_terminal_reaps_detached_work(scopes_available, tmp_path, adopt, ending):
     import os
     import signal
 
@@ -149,6 +149,7 @@ async def test_terminal_reaps_detached_work(scopes_available, tmp_path, adopt, n
     script.write_text(
         "setsid sh -c 'echo $$ > worker; exec sleep 30' </dev/null >/dev/null 2>&1 &\n"
         "read line\n"
+        + ("exec </dev/null >/dev/null 2>&1\nsleep 0.3\n" if ending == "early_eof" else "")
     )
     manager = pty_module.PTYManager()
     await manager.spawn("sh launch", tmp_path, TerminalSize(80, 24))
@@ -163,7 +164,7 @@ async def test_terminal_reaps_detached_work(scopes_available, tmp_path, adopt, n
         owner = manager
         if adopt:
             owner = pty_module.PTYManager.adopt(*manager.handoff_descriptor(), scope=manager.scope)
-        if natural_exit:
+        if ending != "close":
             await owner.write("done\n")
             async with asyncio.timeout(5):
                 async for _ in owner.read():

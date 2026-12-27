@@ -421,6 +421,11 @@ class InheritedPTY(BasePTY):
             try:
                 data = await loop.run_in_executor(None, self._read_chunk)
             except EOFError:
+                # A shell can redirect all descriptors before it exits.
+                # Keep ownership until exit, close or an upgrade pause.
+                if self.is_alive():
+                    await asyncio.sleep(self._READ_POLL_SECONDS)
+                    continue
                 break
             except Exception as e:
                 raise PTYError.read_failed(str(e)) from e
