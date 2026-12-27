@@ -27,7 +27,9 @@ without a scope and systems without user scopes retain leader-only cleanup.
 Project indexing has a separate lifetime. When the last connection releases
 a project, CADE cancels pending rebuilds and signals the running worker.
 On POSIX the worker terminates the rebuild process group on cancellation
-or timeout. A five-minute systemd scope deadline also covers launcher
+or timeout. Each rebuild uses a private temporary directory so CADE can
+remove unpacked files even if cancellation interrupts launcher startup.
+A five-minute systemd scope deadline also covers launcher
 children left behind if the backend disappears. User-configured CLI hooks
 run independently and need their own limits.
 

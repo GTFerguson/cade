@@ -12,6 +12,7 @@ import os
 import shutil
 import signal
 import subprocess
+import tempfile
 import threading
 import time
 from collections.abc import Callable, Coroutine
@@ -189,9 +190,12 @@ def _run_nkrdn_rebuild(
     deadline = time.monotonic() + _REBUILD_TIMEOUT
     if cancelled.is_set():
         raise asyncio.CancelledError
-    with subprocess.Popen(
+    # During extraction the frozen launcher cannot yet clean up on TERM.
+    # Own its scratch space even when cancellation arrives that early.
+    with tempfile.TemporaryDirectory(prefix="cade-nkrdn-") as scratch, subprocess.Popen(
         cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        text=True, cwd=str(nkrdn_root(project_dir)), env=env,
+        text=True, cwd=str(nkrdn_root(project_dir)),
+        env={**env, "TMPDIR": scratch, "TMP": scratch, "TEMP": scratch},
         start_new_session=os.name == "posix",
     ) as process:
         try:
@@ -208,6 +212,10 @@ def _run_nkrdn_rebuild(
         except BaseException:
             try:
                 if os.name == "posix":
+                    os.killpg(process.pid, signal.SIGTERM)
+                    # Leave the leader unreaped through the grace period so
+                    # its group ID cannot be reused before escalation.
+                    time.sleep(0.5)
                     os.killpg(process.pid, signal.SIGKILL)
                 else:
                     process.kill()

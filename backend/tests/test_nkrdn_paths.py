@@ -62,7 +62,14 @@ async def test_rebuild_stops_children(tmp_path, monkeypatch, stop):
 
     (tmp_path / ".git").mkdir()
     fake = tmp_path / "nkrdn"
-    fake.write_text("#!/bin/sh\nsleep 30 &\necho $$ $! > workers\nwait\n")
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    fake.write_text(
+        "#!/bin/sh\n"
+        'mkdir "$TMPDIR/_MEI-test"\n'
+        'echo "$TMPDIR/_MEI-test" > unpacked\n'
+        "trap 'touch terminated; exit 0' TERM\n"
+        "sleep 30 &\necho $$ $! > workers\nwait\n"
+    )
     fake.chmod(0o755)
     monkeypatch.setattr(nkrdn_service, "_NKRDN_BIN", str(fake))
     monkeypatch.setattr(nkrdn_service, "_SYSTEMD_RUN", None)
@@ -93,11 +100,14 @@ async def test_rebuild_stops_children(tmp_path, monkeypatch, stop):
             if stop == "release":
                 service.cancel()
             await asyncio.wait_for(task, 3)
-        for _ in range(100):
-            if not any(map(_is_running, workers)):
+        unpacked = Path((tmp_path / "unpacked").read_text().strip())
+        for _ in range(150):
+            if not any(map(_is_running, workers)) and not unpacked.exists():
                 break
             await asyncio.sleep(0.02)
         assert not any(map(_is_running, workers))
+        assert not unpacked.exists()
+        assert (tmp_path / "terminated").exists()
         assert service._active_build is None
     finally:
         for pid in workers:
