@@ -10,7 +10,10 @@ import asyncio
 import logging
 import os
 import shutil
+import signal
 import subprocess
+import threading
+import time
 from collections.abc import Callable, Coroutine
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -134,6 +137,7 @@ def nkrdn_db_path(project_dir: Path) -> Path:
 
 
 _SYSTEMD_RUN = shutil.which("systemd-run")
+_REBUILD_TIMEOUT = 300
 
 
 def _wrap_with_resource_caps(cmd: list[str]) -> list[str]:
@@ -148,7 +152,11 @@ def _wrap_with_resource_caps(cmd: list[str]) -> list[str]:
         return cmd
     return [
         _SYSTEMD_RUN,
-        "--user", "--scope", "--quiet",
+        "--user", "--scope", "--quiet", "--collect",
+        # The frozen launcher forks. Its worker can survive a timeout or
+        # backend exec, so systemd must enforce the deadline independently.
+        "-p", f"RuntimeMaxSec={_REBUILD_TIMEOUT}",
+        "-p", "TimeoutStopSec=5",
         "-p", "MemoryMax=2G",
         "-p", "MemorySwapMax=0",
         # nkrdn embeds docs in a child process so an OOM there spares the
@@ -160,7 +168,9 @@ def _wrap_with_resource_caps(cmd: list[str]) -> list[str]:
     ]
 
 
-def _run_nkrdn_rebuild(project_dir: Path) -> subprocess.CompletedProcess:
+def _run_nkrdn_rebuild(
+    project_dir: Path, cancelled: threading.Event,
+) -> subprocess.CompletedProcess:
     """Run nkrdn rebuild as a subprocess.
 
     CPU-bound — call via asyncio.to_thread().
@@ -175,16 +185,35 @@ def _run_nkrdn_rebuild(project_dir: Path) -> subprocess.CompletedProcess:
     env["NKRDN_BACKEND"] = "file"  # force rdflib, no Neo4j dependency
     env.setdefault("NKRDN_EMBED_THREADS", "2")
 
-    result = subprocess.run(
-        _wrap_with_resource_caps(cmd),
-        capture_output=True,
-        text=True,
-        cwd=str(nkrdn_root(project_dir)),
-        timeout=300,  # 5 minute max for large projects
-        env=env,
-    )
-
-    return result
+    cmd = _wrap_with_resource_caps(cmd)
+    deadline = time.monotonic() + _REBUILD_TIMEOUT
+    if cancelled.is_set():
+        raise asyncio.CancelledError
+    with subprocess.Popen(
+        cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        text=True, cwd=str(nkrdn_root(project_dir)), env=env,
+        start_new_session=os.name == "posix",
+    ) as process:
+        try:
+            while not cancelled.is_set():
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(cmd, _REBUILD_TIMEOUT)
+                try:
+                    stdout, stderr = process.communicate(timeout=min(remaining, 0.5))
+                except subprocess.TimeoutExpired:
+                    continue
+                return subprocess.CompletedProcess(cmd, process.returncode, stdout, stderr)
+            raise asyncio.CancelledError
+        except BaseException:
+            try:
+                if os.name == "posix":
+                    os.killpg(process.pid, signal.SIGKILL)
+                else:
+                    process.kill()
+            except ProcessLookupError:
+                pass
+            raise
 
 
 class NkrdnService:
@@ -199,7 +228,16 @@ class NkrdnService:
         self._on_rebuild = on_rebuild
         self._rebuild_task: asyncio.Task | None = None
         self._debounce_seconds = 10.0
-        self._building = False
+        self._active_build: threading.Event | None = None
+
+    async def _build(self) -> subprocess.CompletedProcess:
+        # Cancelling to_thread alone abandons the running subprocess.
+        cancelled = self._active_build = threading.Event()
+        try:
+            return await asyncio.to_thread(_run_nkrdn_rebuild, self._project_dir, cancelled)
+        finally:
+            cancelled.set()
+            self._active_build = None
 
     async def initial_build(self) -> None:
         """Build knowledge graph on project open. Call as a background task."""
@@ -210,11 +248,9 @@ class NkrdnService:
                 logger.debug("No source code to index in %s", self._project_dir)
                 return
 
-            self._building = True
-            result = await asyncio.to_thread(
-                _run_nkrdn_rebuild, self._project_dir
-            )
-            self._building = False
+            if self._active_build is not None:
+                return
+            result = await self._build()
 
             if result.returncode == 0:
                 logger.info(
@@ -228,10 +264,8 @@ class NkrdnService:
                     result.stderr.strip() if result.stderr else "(no stderr)",
                 )
         except subprocess.TimeoutExpired:
-            self._building = False
             logger.warning("nkrdn rebuild timed out for %s", self._project_dir)
         except Exception as e:
-            self._building = False
             logger.warning("nkrdn initial build failed: %s", e)
 
     def on_file_change(self, event: "FileChangeEvent") -> None:
@@ -258,15 +292,13 @@ class NkrdnService:
         try:
             await asyncio.sleep(self._debounce_seconds)
 
-            if self._building:
+            if self._active_build is not None:
                 logger.debug("Skipping rebuild, build already in progress")
                 return
 
-            self._building = True
-            result = await asyncio.to_thread(
-                _run_nkrdn_rebuild, self._project_dir
-            )
-            self._building = False
+            # Further edits replace the debounce timer, never a running build.
+            self._rebuild_task = None
+            result = await self._build()
 
             if result.returncode == 0:
                 logger.info(
@@ -284,14 +316,14 @@ class NkrdnService:
         except asyncio.CancelledError:
             pass
         except subprocess.TimeoutExpired:
-            self._building = False
             logger.warning("nkrdn rebuild timed out")
         except Exception as e:
-            self._building = False
             logger.warning("nkrdn rebuild failed: %s", e)
 
     def cancel(self) -> None:
         """Cancel any pending rebuild. Call from cleanup."""
+        if self._active_build is not None:
+            self._active_build.set()
         if self._rebuild_task is not None:
             self._rebuild_task.cancel()
             self._rebuild_task = None

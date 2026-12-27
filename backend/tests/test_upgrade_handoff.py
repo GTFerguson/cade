@@ -209,6 +209,7 @@ async def test_sessions_survive_export_and_import(tmp_path: Path):
     adopted = new.get("tab-1")
     assert adopted is not None and adopted.label == "first"
     terminal = adopted.terminals["claude"]
+    assert terminal.pty.scope == session.terminals["claude"].pty.scope
     assert terminal.last_seq == seq
     assert "one_2" in adopted.get_scrollback()
 
